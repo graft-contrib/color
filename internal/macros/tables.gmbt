@@ -1,0 +1,749 @@
+///|
+fn fail_table(
+  msg : String,
+  span : @elab.Span,
+  note? : String,
+  suggestion? : (String, String),
+) -> @elab.ElabFail {
+  let mut diag = @elab.Diag::error(msg, span~)
+  if note is Some(n) {
+    diag = diag.with_note(n)
+  }
+  if suggestion is Some((smsg, repl)) {
+    diag = diag.with_suggestion(
+      {
+        message: smsg,
+        replacement: repl,
+        span,
+        applicability: @elab.SuggestionApplicability::MaybeIncorrect,
+      },
+    )
+  }
+  @elab.ElabFail::Failed(diag)
+}
+
+///|
+fn require_const_body(site : @elab.DeclSite, macro_name : String) -> (
+  String,
+  @elab.Span,
+) raise @elab.ElabFail {
+  match site {
+    ConstExpr(raw_body~, span~, ..) => (raw_body, span)
+    Attr(span~, ..) | ConstTag(span~, ..) | ItemMacro(span~, ..) =>
+      raise fail_table(
+        "@color_gen.\{macro_name}! must be used on a `const` declaration",
+        span,
+      )
+  }
+}
+
+///|
+fn split_csv(raw : String) -> Array[String] {
+  let out : Array[String] = []
+  for part in raw.split(",") {
+    let item = part.to_owned().trim().to_owned()
+    if !item.is_empty() {
+      out.push(item)
+    }
+  }
+  out
+}
+
+///|
+fn is_lower_ident_char(cu : UInt16) -> Bool {
+  let c = cu.to_int()
+  (c >= 0x61 && c <= 0x7A) || (c >= 0x30 && c <= 0x39) || c == 0x5F
+}
+
+///|
+fn is_valid_fn_ident(s : String) -> Bool {
+  let n = s.length()
+  if n == 0 {
+    return false
+  }
+  let c0 = s.code_unit_at(0).to_int()
+  let starts_ok = (c0 >= 0x61 && c0 <= 0x7A) || c0 == 0x5F
+  if !starts_ok {
+    return false
+  }
+  for i in 1..<n {
+    if !is_lower_ident_char(s.code_unit_at(i)) {
+      return false
+    }
+  }
+  true
+}
+
+///|
+fn is_valid_css_name(s : String) -> Bool {
+  let n = s.length()
+  if n == 0 {
+    return false
+  }
+  for i in 0..<n {
+    let cu = s.code_unit_at(i).to_int()
+    if !(cu >= 0x61 && cu <= 0x7A) {
+      return false
+    }
+  }
+  true
+}
+
+///|
+fn hex_nibble_val(cu : UInt16) -> UInt32? {
+  let c = cu.to_int()
+  if c >= 0x30 && c <= 0x39 {
+    Some((c - 0x30).reinterpret_as_uint())
+  } else if c >= 0x41 && c <= 0x46 {
+    Some((10 + c - 0x41).reinterpret_as_uint())
+  } else if c >= 0x61 && c <= 0x66 {
+    Some((10 + c - 0x61).reinterpret_as_uint())
+  } else {
+    None
+  }
+}
+
+///|
+fn validate_hex6_u32(raw : String) -> Result[UInt32, String] {
+  let s = raw.trim().to_owned()
+  if s.length() != 7 || s.code_unit_at(0).to_int() != 0x23 {
+    return Err("expected 6-digit hex color `#RRGGBB`, got '\{s}'")
+  }
+  let mut acc : UInt32 = 0U
+  for i in 1..<7 {
+    guard hex_nibble_val(s.code_unit_at(i)) is Some(nib) else {
+      return Err("invalid hex digit in color literal '\{s}'")
+    }
+    acc = (acc << 4) | nib
+  }
+  Ok(acc)
+}
+
+///|
+fn validate_decimal_double(raw : String) -> Result[Double, String] {
+  let s = raw.trim().to_owned()
+  let n = s.length()
+  if n == 0 {
+    return Err("empty numeric matrix entry")
+  }
+  let mut i = 0
+  let mut neg = false
+  if s.code_unit_at(i).to_int() == 0x2D {
+    neg = true
+    i += 1
+  } else if s.code_unit_at(i).to_int() == 0x2B {
+    i += 1
+  }
+  let mut seen_digit = false
+  let mut seen_dot = false
+  let mut int_acc = 0.0
+  let mut frac_acc = 0.0
+  let mut frac_scale = 1.0
+  while i < n {
+    let cu = s.code_unit_at(i).to_int()
+    if cu >= 0x30 && cu <= 0x39 {
+      seen_digit = true
+      let d = (cu - 0x30).to_double()
+      if seen_dot {
+        frac_acc = frac_acc * 10.0 + d
+        frac_scale = frac_scale * 10.0
+      } else {
+        int_acc = int_acc * 10.0 + d
+      }
+      i += 1
+    } else if cu == 0x2E && !seen_dot {
+      seen_dot = true
+      i += 1
+    } else {
+      return Err("invalid numeric literal '\{s}' in color matrix")
+    }
+  }
+  if !seen_digit {
+    return Err("invalid numeric literal '\{s}' in color matrix")
+  }
+  let mag = int_acc + frac_acc / frac_scale
+  Ok(if neg { -mag } else { mag })
+}
+
+///|
+fn parse_non_neg_int(raw : String) -> Int32? {
+  let s = raw.trim().to_owned()
+  let n = s.length()
+  if n == 0 {
+    return None
+  }
+  let mut acc : Int32 = 0
+  for i in 0..<n {
+    let cu = s.code_unit_at(i).to_int()
+    if cu < 0x30 || cu > 0x39 {
+      return None
+    }
+    acc = acc * 10 + (cu - 0x30)
+  }
+  Some(acc)
+}
+
+///|
+fn vis_pub(is_pub : Bool) -> @elab.Quote {
+  let qb = @elab.QuoteBuilder::new()
+  if is_pub {
+    qb.push_tokens("pub ")
+  }
+  qb.finish()
+}
+
+///|
+fn dot3_quote(c0 : Double, c1 : Double, c2 : Double) -> @elab.Quote {
+  let qb = @elab.QuoteBuilder::new()
+  let vars = ["x", "y", "z"]
+  let coeffs = [c0, c1, c2]
+  let mut first = true
+  for i in 0..<3 {
+    let coeff = coeffs[i]
+    if coeff == 0.0 {
+      continue
+    }
+    let is_neg = coeff < 0.0
+    let abs_coeff = if is_neg { -coeff } else { coeff }
+    if first {
+      if is_neg {
+        qb.push_tokens("-")
+      }
+      first = false
+    } else if is_neg { qb.push_tokens(" - ") } else { qb.push_tokens(" + ") }
+    qb.push_lit(@elab.Lit::double(abs_coeff))
+    qb.push_tokens(" * ")
+    qb.push_ident(@elab.Ident::raw(vars[i]))
+  }
+  if first {
+    qb.push_lit(@elab.Lit::double(0.0))
+  }
+  qb.finish()
+}
+
+///|
+fn split_lines_or_semis(raw : String) -> Array[String] {
+  let out : Array[String] = []
+  for line in raw.split("\n") {
+    let trimmed_line = line.to_owned().trim().to_owned()
+    if trimmed_line.is_empty() || trimmed_line.has_prefix("//") {
+      continue
+    }
+    for part in trimmed_line.split(";") {
+      let item = part.to_owned().trim().to_owned()
+      if !item.is_empty() {
+        out.push(item)
+      }
+    }
+  }
+  out
+}
+
+///|
+fn mat3_entry_spec(name : String, m : Mat3) -> String {
+  "\{name}: \{m.m00}, \{m.m01}, \{m.m02} | \{m.m10}, \{m.m11}, \{m.m12} | \{m.m20}, \{m.m21}, \{m.m22}"
+}
+
+///|
+fn format_hex6_u32(hex : UInt32) -> String {
+  let digits = "0123456789ABCDEF"
+  let sb = StringBuilder()
+  sb.write_char('#')
+  for shift in [20, 16, 12, 8, 4, 0] {
+    let nib = ((hex >> shift) & 0xFU).reinterpret_as_int()
+    sb.write_char(digits.code_unit_at(nib).to_int().unsafe_to_char())
+  }
+  sb.to_string()
+}
+
+///|
+fn w3c_css_named_entries() -> Array[String] {
+  let out : Array[String] = []
+  for pair in w3c_css_named_pairs() {
+    let hex = format_hex6_u32(pair.1)
+    out.push("\{pair.0} = \{hex}")
+  }
+  out
+}
+
+///|
+fn css_color4_mat3_entries() -> Array[String] {
+  [
+    mat3_entry_spec("srgb_to_xyz_mat", mat3_srgb_to_xyz()),
+    mat3_entry_spec("xyz_to_srgb_mat", mat3_xyz_to_srgb()),
+    mat3_entry_spec("p3_to_xyz_mat", mat3_p3_to_xyz()),
+    mat3_entry_spec("xyz_to_p3_mat", mat3_xyz_to_p3()),
+    mat3_entry_spec("rec2020_to_xyz_mat", mat3_rec2020_to_xyz()),
+    mat3_entry_spec("xyz_to_rec2020_mat", mat3_xyz_to_rec2020()),
+  ]
+}
+
+///|
+fn model_xyz_mat3_entries() -> Array[String] {
+  [
+    mat3_entry_spec("linear_srgb_to_xyz", mat3_srgb_to_xyz()),
+    mat3_entry_spec("xyz_to_linear_srgb", mat3_xyz_to_srgb()),
+    mat3_entry_spec("linear_p3_to_xyz", mat3_p3_to_xyz()),
+    mat3_entry_spec("xyz_to_linear_p3", mat3_xyz_to_p3()),
+  ]
+}
+
+///|
+fn oklab_mat3_entries() -> Array[String] {
+  [
+    mat3_entry_spec("linear_srgb_to_lms", mat3_linear_srgb_to_lms()),
+    mat3_entry_spec("lms_to_oklab", mat3_lms_to_oklab()),
+    mat3_entry_spec("oklab_to_lms_cbrt", mat3_oklab_to_lms_cbrt()),
+    mat3_entry_spec("lms_to_linear_srgb", mat3_lms_to_linear_srgb()),
+  ]
+}
+
+///|
+/// Generates `lookup_css_named_color(name : String) -> Color?` (or a custom
+/// `UInt32?` hex lookup when `wrap = none`) from declarative W3C CSS Color 4
+/// entries (or `@w3c;` for the built-in 148-color canonical table) with
+/// compile-time `#RRGGBB` validation and duplicate-name rejection.
+///
+/// Directives: `fn = <name>;`, `wrap = none | color;`, `@w3c;`
+/// Entry format: `name1 | name2 = #RRGGBB;`
+#graft.decl_elab("css_named_table")
+pub fn elab_css_named_table(
+  ctx : @elab.DeclCtx,
+  site : @elab.DeclSite,
+) -> @elab.DeclOut raise @elab.ElabFail {
+  ignore(ctx)
+  let (raw_body, span) = require_const_body(site, "css_named_table")
+  let raw_items = split_lines_or_semis(raw_body)
+  let mut fn_name = "lookup_css_named_color"
+  let mut raw_hex_mode = false
+  let entries : Array[String] = []
+  for item in raw_items {
+    if item == "@w3c" {
+      for w in w3c_css_named_entries() {
+        entries.push(w)
+      }
+    } else if item.has_prefix("fn ") || item.has_prefix("fn=") {
+      guard item.find("=") is Some(eq_idx) else {
+        raise fail_table(
+          "@color_gen.css_named_table!: invalid fn directive '\{item}'",
+          span,
+        )
+      }
+      let nm = item.clamped_view(
+        start=eq_idx + 1,
+        end=item.length(),
+      ).to_owned().trim().to_owned()
+      if !is_valid_fn_ident(nm) {
+        raise fail_table(
+          "@color_gen.css_named_table!: invalid function name '\{nm}'",
+          span,
+        )
+      }
+      fn_name = nm
+    } else if item.has_prefix("wrap ") || item.has_prefix("wrap=") {
+      guard item.find("=") is Some(eq_idx) else {
+        raise fail_table(
+          "@color_gen.css_named_table!: invalid wrap directive '\{item}'",
+          span,
+        )
+      }
+      let mode = item.clamped_view(
+        start=eq_idx + 1,
+        end=item.length(),
+      ).to_owned().trim().to_owned()
+      if mode == "none" {
+        raw_hex_mode = true
+      } else if mode == "color" {
+        raw_hex_mode = false
+      } else {
+        raise fail_table(
+          "@color_gen.css_named_table!: unknown wrap mode '\{mode}' (expected 'none' or 'color')",
+          span,
+        )
+      }
+    } else {
+      entries.push(item)
+    }
+  }
+  if entries.is_empty() {
+    raise fail_table(
+      "@color_gen.css_named_table! requires at least one `name = #RRGGBB` entry",
+      span,
+    )
+  }
+  let seen : Map[String, Bool] = Map([])
+  let arm_quotes : Array[@elab.Quote] = []
+  let mut name_count : Int32 = 0
+  for entry in entries {
+    guard entry.find("=") is Some(eq_idx) else {
+      raise fail_table(
+        "@color_gen.css_named_table!: missing '=' in entry '\{entry}'",
+        span,
+        note="expected `name = #RRGGBB` or `name1 | name2 = #RRGGBB`",
+      )
+    }
+    let lhs = entry.clamped_view(
+      start=0,
+      end=eq_idx,
+    ).to_owned().trim().to_owned()
+    let rhs = entry.clamped_view(
+      start=eq_idx + 1,
+      end=entry.length(),
+    ).to_owned().trim().to_owned()
+    let hex_val = match validate_hex6_u32(rhs) {
+      Ok(h) => h
+      Err(msg) =>
+        raise fail_table(
+          "@color_gen.css_named_table! ('\{lhs}'): \{msg}",
+          span,
+          suggestion=("use a 6-digit sRGB hex literal", "#RRGGBB"),
+        )
+    }
+    let pats : Array[@elab.Lit] = []
+    for raw_alias in lhs.split("|") {
+      let nm = raw_alias.to_owned().trim().to_owned()
+      if !is_valid_css_name(nm) {
+        raise fail_table(
+          "@color_gen.css_named_table!: invalid CSS color name '\{nm}'",
+          span,
+          note="CSS named color identifiers must be non-empty lowercase ASCII letters",
+        )
+      }
+      if seen.contains(nm) {
+        raise fail_table(
+          "@color_gen.css_named_table!: duplicate CSS color name '\{nm}'",
+          span,
+          note="each W3C CSS Color 4 name may appear only once",
+        )
+      }
+      seen[nm] = true
+      name_count += 1
+      pats.push(@elab.Lit::str(nm))
+    }
+    arm_quotes.push(@graft.quote! { $*(pats, " | ") => Some($hex_val) })
+  }
+  let fn_id = @elab.Ident::raw(fn_name)
+  let item = if raw_hex_mode {
+    @graft.quote! {
+      $(@elab.Quote::doc("Looks up a standard W3C CSS Color 4 named color hex value (lowercase input)."))fn $fn_id(name : String) -> UInt32? {
+        match name {
+          $*(arm_quotes, "\n")
+          _ => None
+        }
+      }
+    }
+  } else {
+    @graft.quote! {
+      $(@elab.Quote::doc("Looks up a standard W3C CSS Color 4 named color (lowercase input)."))fn $fn_id(name : String) -> Color? {
+        let hex : UInt32? = match name {
+          $*(arm_quotes, "\n")
+          _ => None
+        }
+        hex.map(Color::from_hex_rgb)
+      }
+    }
+  }
+  @elab.DeclOut::items(item, detail="css_named_table (\{name_count} names)")
+}
+
+///|
+/// Generates `#inline` 3x3 linear color-space transformation functions from
+/// declarative row-major coefficient tables (or built-in presets `@css_color4;`,
+/// `@model_xyz;`, `@oklab;`) with compile-time validation and zero-coefficient elision.
+///
+/// Directives: `prefix = <ident_prefix>;`, `vis = pub;`, `@css_color4;`, `@model_xyz;`, `@oklab;`
+/// Entry format (one per line):
+/// `fn_name: m00, m01, m02 | m10, m11, m12 | m20, m21, m22`
+#graft.decl_elab("mat3_transform")
+pub fn elab_mat3_transform(
+  ctx : @elab.DeclCtx,
+  site : @elab.DeclSite,
+) -> @elab.DeclOut raise @elab.ElabFail {
+  ignore(ctx)
+  let (raw_body, span) = require_const_body(site, "mat3_transform")
+  let raw_items = split_lines_or_semis(raw_body)
+  let mut fn_prefix = ""
+  let mut is_pub = false
+  let only_filter : Map[String, Bool] = Map([])
+  let mut has_only = false
+  let entries : Array[String] = []
+  for item in raw_items {
+    if item == "@css_color4" {
+      for m in css_color4_mat3_entries() {
+        entries.push(m)
+      }
+    } else if item == "@model_xyz" {
+      for m in model_xyz_mat3_entries() {
+        entries.push(m)
+      }
+    } else if item == "@oklab" {
+      for m in oklab_mat3_entries() {
+        entries.push(m)
+      }
+    } else if item.has_prefix("prefix ") || item.has_prefix("prefix=") {
+      guard item.find("=") is Some(eq_idx) else {
+        raise fail_table(
+          "@color_gen.mat3_transform!: invalid prefix directive '\{item}'",
+          span,
+        )
+      }
+      let p = item.clamped_view(
+        start=eq_idx + 1,
+        end=item.length(),
+      ).to_owned().trim().to_owned()
+      if !is_valid_fn_ident(p) {
+        raise fail_table(
+          "@color_gen.mat3_transform!: invalid prefix '\{p}'",
+          span,
+        )
+      }
+      fn_prefix = p
+    } else if item.has_prefix("vis ") || item.has_prefix("vis=") {
+      guard item.find("=") is Some(eq_idx) else {
+        raise fail_table(
+          "@color_gen.mat3_transform!: invalid vis directive '\{item}'",
+          span,
+        )
+      }
+      let v = item.clamped_view(
+        start=eq_idx + 1,
+        end=item.length(),
+      ).to_owned().trim().to_owned()
+      if v == "pub" {
+        is_pub = true
+      } else if v == "priv" {
+        is_pub = false
+      } else {
+        raise fail_table(
+          "@color_gen.mat3_transform!: unknown visibility '\{v}' (expected 'pub' or 'priv')",
+          span,
+        )
+      }
+    } else if item.has_prefix("only ") || item.has_prefix("only=") {
+      guard item.find("=") is Some(eq_idx) else {
+        raise fail_table(
+          "@color_gen.mat3_transform!: invalid only directive '\{item}'",
+          span,
+        )
+      }
+      let raw_list = item.clamped_view(
+        start=eq_idx + 1,
+        end=item.length(),
+      ).to_owned()
+      has_only = true
+      for nm in split_csv(raw_list) {
+        only_filter[nm] = true
+      }
+    } else {
+      entries.push(item)
+    }
+  }
+  if entries.is_empty() {
+    raise fail_table(
+      "@color_gen.mat3_transform! requires at least one `name: r0 | r1 | r2` matrix",
+      span,
+    )
+  }
+  let seen : Map[String, Bool] = Map([])
+  let vis = vis_pub(is_pub)
+  let items : Array[@elab.Quote] = []
+  for entry in entries {
+    guard entry.find(":") is Some(colon_idx) else {
+      raise fail_table(
+        "@color_gen.mat3_transform!: missing ':' in '\{entry}'",
+        span,
+        note="expected `fn_name: m00, m01, m02 | m10, m11, m12 | m20, m21, m22`",
+      )
+    }
+    let raw_name = entry.clamped_view(
+      start=0,
+      end=colon_idx,
+    ).to_owned().trim().to_owned()
+    if has_only && !only_filter.contains(raw_name) {
+      continue
+    }
+    let fn_name = "\{fn_prefix}\{raw_name}"
+    if !is_valid_fn_ident(fn_name) {
+      raise fail_table(
+        "@color_gen.mat3_transform!: invalid function name '\{fn_name}'",
+        span,
+      )
+    }
+    if seen.contains(fn_name) {
+      raise fail_table(
+        "@color_gen.mat3_transform!: duplicate matrix function '\{fn_name}'",
+        span,
+      )
+    }
+    seen[fn_name] = true
+    let rhs = entry.clamped_view(
+      start=colon_idx + 1,
+      end=entry.length(),
+    ).to_owned().trim().to_owned()
+    let rows : Array[String] = []
+    for r in rhs.split("|") {
+      rows.push(r.to_owned().trim().to_owned())
+    }
+    if rows.length() != 3 {
+      raise fail_table(
+        "@color_gen.mat3_transform! ('\{fn_name}'): expected 3 rows separated by '|', got \{rows.length()}",
+        span,
+      )
+    }
+    let row_exprs : Array[@elab.Quote] = []
+    for r_idx, row in rows {
+      let cols = split_csv(row)
+      if cols.length() != 3 {
+        raise fail_table(
+          "@color_gen.mat3_transform! ('\{fn_name}' row \{r_idx}): expected 3 coefficients, got \{cols.length()}",
+          span,
+        )
+      }
+      let validated : Array[Double] = []
+      for col in cols {
+        match validate_decimal_double(col) {
+          Ok(v) => validated.push(v)
+          Err(msg) =>
+            raise fail_table(
+              "@color_gen.mat3_transform! ('\{fn_name}' row \{r_idx}): \{msg}",
+              span,
+            )
+        }
+      }
+      row_exprs.push(dot3_quote(validated[0], validated[1], validated[2]))
+    }
+    let fn_id = @elab.Ident::raw(fn_name)
+    items.push(
+      @graft.quote! {
+        #inline
+        $(vis)fn $fn_id(x : Double, y : Double, z : Double) -> (Double, Double, Double) {
+          (
+            $*(row_exprs, ",\n"),
+          )
+        }
+      },
+    )
+  }
+  @elab.DeclOut::items(
+    @elab.Quote::items(items),
+    detail="mat3_transform (\{items.length()} matrices)",
+  )
+}
+
+///|
+fn split_semis(raw : String) -> Array[String] {
+  let clean_lines : Array[String] = []
+  for line in raw.split("\n") {
+    let trimmed = line.to_owned().trim().to_owned()
+    if !trimmed.is_empty() && !trimmed.has_prefix("//") {
+      clean_lines.push(trimmed)
+    }
+  }
+  let joined = clean_lines.join(" ")
+  let out : Array[String] = []
+  for part in joined.split(";") {
+    let item = part.to_owned().trim().to_owned()
+    if !item.is_empty() {
+      out.push(item)
+    }
+  }
+  out
+}
+
+///|
+/// Validates and generates xterm-16 palette (`ansi16_palette`) and 6x6x6 cube
+/// channel level (`xterm_cube_levels`) lookup tables at compile time.
+///
+/// Format:
+/// `ansi16: #000000, #800000, ... (16 colors); cube: 0, 95, 135, 175, 215, 255;`
+#graft.decl_elab("ansi_palette")
+pub fn elab_ansi_palette(
+  ctx : @elab.DeclCtx,
+  site : @elab.DeclSite,
+) -> @elab.DeclOut raise @elab.ElabFail {
+  ignore(ctx)
+  let (raw_body, span) = require_const_body(site, "ansi_palette")
+  let sections = split_semis(raw_body)
+  let mut ansi16_raw = ""
+  let mut cube_raw = ""
+  for sec in sections {
+    guard sec.find(":") is Some(idx) else {
+      raise fail_table(
+        "@color_gen.ansi_palette!: missing ':' in section '\{sec}'",
+        span,
+      )
+    }
+    let key = sec.clamped_view(start=0, end=idx).to_owned().trim().to_owned()
+    let val = sec.clamped_view(
+      start=idx + 1,
+      end=sec.length(),
+    ).to_owned().trim().to_owned()
+    if key == "ansi16" {
+      ansi16_raw = val
+    } else if key == "cube" {
+      cube_raw = val
+    } else {
+      raise fail_table(
+        "@color_gen.ansi_palette!: unknown section '\{key}' (expected 'ansi16' or 'cube')",
+        span,
+      )
+    }
+  }
+  let hex_args = split_csv(ansi16_raw)
+  if hex_args.length() != 16 {
+    raise fail_table(
+      "@color_gen.ansi_palette!: ansi16 must declare exactly 16 hex colors, got \{hex_args.length()}",
+      span,
+    )
+  }
+  let hex_vals : Array[UInt32] = []
+  for i, h in hex_args {
+    match validate_hex6_u32(h) {
+      Ok(val) => hex_vals.push(val)
+      Err(msg) =>
+        raise fail_table(
+          "@color_gen.ansi_palette! (ansi16[\{i}]): \{msg}",
+          span,
+        )
+    }
+  }
+  let cube_args = split_csv(cube_raw)
+  if cube_args.length() != 6 {
+    raise fail_table(
+      "@color_gen.ansi_palette!: cube must declare exactly 6 levels, got \{cube_args.length()}",
+      span,
+    )
+  }
+  let cube_vals : Array[Int32] = []
+  let mut prev : Int32 = -1
+  for i, c in cube_args {
+    guard parse_non_neg_int(c) is Some(v) && v <= 255 else {
+      raise fail_table(
+        "@color_gen.ansi_palette! (cube[\{i}]): expected 0..255 integer, got '\{c}'",
+        span,
+      )
+    }
+    if v <= prev {
+      raise fail_table(
+        "@color_gen.ansi_palette! (cube[\{i}]): cube levels must be strictly increasing (\{v} <= \{prev})",
+        span,
+      )
+    }
+    prev = v
+    cube_vals.push(v)
+  }
+  let items : Array[@elab.Quote] = [
+    @graft.quote! {
+      $(@elab.Quote::doc("Standard xterm 16-color palette (indices 0..15)."))let ansi16_palette : ReadOnlyArray[UInt32] = [
+        $*(hex_vals, ", "),
+      ]
+    },
+    @graft.quote! {
+      $(@elab.Quote::doc("Standard xterm 6x6x6 RGB color cube channel levels."))let xterm_cube_levels : ReadOnlyArray[Int32] = [$*(cube_vals, ", ")]
+    },
+  ]
+  @elab.DeclOut::items(
+    @elab.Quote::items(items),
+    detail="ansi_palette (16 + 6 cube levels)",
+  )
+}

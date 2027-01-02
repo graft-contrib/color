@@ -1,0 +1,201 @@
+// Compile-time validated xterm-16 palette and 6x6x6 RGB cube tables.
+const AnsiPaletteTables = @color_gen.ansi_palette! {
+  ansi16: #000000, #800000, #008000, #808000, #000080, #800080, #008080, #C0C0C0,
+          #808080, #FF0000, #00FF00, #FFFF00, #0000FF, #FF00FF, #00FFFF, #FFFFFF;
+  cube: 0, 95, 135, 175, 215, 255;
+}
+
+///|
+/// Precomputed OKLab `(L, a, b)` coordinates for all 256 xterm palette entries
+/// stored flat as `[L0, a0, b0, L1, a1, b1, ...]`.
+let xterm256_oklab_lut : FixedArray[Double] = {
+  let lut = FixedArray::make(256 * 3, 0.0)
+  for i in 0..<256 {
+    let (l, a, b) = i.to_byte() |> Color::from_ansi256 |> Color::to_oklab
+    lut[i * 3] = l
+    lut[i * 3 + 1] = a
+    lut[i * 3 + 2] = b
+  }
+  lut
+}
+
+///|
+#inline
+fn oklab_dist_sq(
+  l0 : Double,
+  a0 : Double,
+  b0 : Double,
+  l1 : Double,
+  a1 : Double,
+  b1 : Double,
+) -> Double {
+  let dl = l0 - l1
+  let da = a0 - a1
+  let db = b0 - b1
+  dl * dl + da * da + db * db
+}
+
+///|
+#inline
+fn lut_oklab_dist_sq(
+  idx : Int32,
+  tl : Double,
+  ta : Double,
+  tb : Double,
+) -> Double {
+  let off = idx * 3
+  oklab_dist_sq(
+    tl,
+    ta,
+    tb,
+    xterm256_oklab_lut[off],
+    xterm256_oklab_lut[off + 1],
+    xterm256_oklab_lut[off + 2],
+  )
+}
+
+///|
+/// Converts a standard ANSI 16-color index (`0..15`, masked) to its xterm sRGB `Color`.
+pub fn Color::from_ansi16(idx : Int32) -> Color {
+  ansi16_palette[idx & 15] |> Color::from_hex_rgb
+}
+
+///|
+/// Converts an xterm 256-color index (`0..255`) to its standard sRGB `Color`.
+pub fn Color::from_ansi256(idx : Byte) -> Color {
+  let n = idx.to_int()
+  if n < 16 {
+    return ansi16_palette[n] |> Color::from_hex_rgb
+  }
+  if n < 232 {
+    let i = n - 16
+    let r = xterm_cube_levels[i / 36]
+    let g = xterm_cube_levels[i % 36 / 6]
+    let b = xterm_cube_levels[i % 6]
+    return Color::rgb(r, g, b)
+  }
+  let gray = 8 + (n - 232) * 10
+  Color::rgb(gray, gray, gray)
+}
+
+///|
+/// Returns the index of the perceptually nearest color in `palette` using
+/// OKLab Euclidean distance (returns `None` when `palette` is empty).
+pub fn Color::to_nearest_palette(
+  self : Color,
+  palette : Array[Color],
+) -> Int32? {
+  if palette.is_empty() {
+    return None
+  }
+  let (tl, ta, tb) = self.to_oklab()
+  let mut best_idx = 0
+  let mut best_dist = 1.0e30
+  for i in 0..<palette.length() {
+    let c = palette[i]
+    if c.r == self.r && c.g == self.g && c.b == self.b {
+      return Some(i)
+    }
+    let (pl, pa, pb) = c.to_oklab()
+    let dist = oklab_dist_sq(tl, ta, tb, pl, pa, pb)
+    if dist < best_dist {
+      best_dist = dist
+      best_idx = i
+    }
+  }
+  Some(best_idx)
+}
+
+///|
+/// Quantizes this color to the perceptually nearest standard ANSI 16-color
+/// index (`0..15`) using OKLab distance against a precomputed LUT.
+pub fn Color::to_ansi16(self : Color) -> Int32 {
+  let (tl, ta, tb) = self.to_oklab()
+  let sr = self.r.to_int()
+  let sg = self.g.to_int()
+  let sb = self.b.to_int()
+  let mut best_idx = 0
+  let mut best_dist = 1.0e30
+  for i in 0..<16 {
+    let packed = ansi16_palette[i]
+    let pr = ((packed >> 16) & 0xFFU).reinterpret_as_int()
+    let pg = ((packed >> 8) & 0xFFU).reinterpret_as_int()
+    let pb = (packed & 0xFFU).reinterpret_as_int()
+    if pr == sr && pg == sg && pb == sb {
+      return i
+    }
+    let dist = lut_oklab_dist_sq(i, tl, ta, tb)
+    if dist < best_dist {
+      best_dist = dist
+      best_idx = i
+    }
+  }
+  best_idx
+}
+
+///|
+fn nearest_cube_idx(v : Int32) -> Int32 {
+  let mut best = 0
+  let mut best_d = (v - xterm_cube_levels[0]).abs()
+  for i in 1..<6 {
+    let d = (v - xterm_cube_levels[i]).abs()
+    if d < best_d {
+      best_d = d
+      best = i
+    }
+  }
+  best
+}
+
+///|
+/// Quantizes this color to the perceptually nearest xterm 256-color index
+/// (`16..255` cube/grayscale ramp) using OKLab distance against a precomputed LUT.
+pub fn Color::to_ansi256(self : Color) -> Byte {
+  let (tl, ta, tb) = self.to_oklab()
+  let sr = self.r.to_int()
+  let sg = self.g.to_int()
+  let sb = self.b.to_int()
+  let ri = nearest_cube_idx(sr)
+  let gi = nearest_cube_idx(sg)
+  let bi = nearest_cube_idx(sb)
+  let mut best_idx = 16 + ri * 36 + gi * 6 + bi
+  let mut best_dist = 1.0e30
+  // Evaluate local cube neighborhood around nearest channel levels for perceptual accuracy.
+  let r_lo = if ri > 0 { ri - 1 } else { 0 }
+  let r_hi = if ri < 5 { ri + 1 } else { 5 }
+  let g_lo = if gi > 0 { gi - 1 } else { 0 }
+  let g_hi = if gi < 5 { gi + 1 } else { 5 }
+  let b_lo = if bi > 0 { bi - 1 } else { 0 }
+  let b_hi = if bi < 5 { bi + 1 } else { 5 }
+  for r in r_lo..<=r_hi {
+    for g in g_lo..<=g_hi {
+      for b in b_lo..<=b_hi {
+        let idx = 16 + r * 36 + g * 6 + b
+        if xterm_cube_levels[r] == sr &&
+          xterm_cube_levels[g] == sg &&
+          xterm_cube_levels[b] == sb {
+          return idx.to_byte()
+        }
+        let dist = lut_oklab_dist_sq(idx, tl, ta, tb)
+        if dist < best_dist {
+          best_dist = dist
+          best_idx = idx
+        }
+      }
+    }
+  }
+  // Evaluate all 24 grayscale ramp entries (232..255).
+  for i in 0..<24 {
+    let gray = 8 + i * 10
+    let idx = 232 + i
+    if gray == sr && gray == sg && gray == sb {
+      return idx.to_byte()
+    }
+    let dist = lut_oklab_dist_sq(idx, tl, ta, tb)
+    if dist < best_dist {
+      best_dist = dist
+      best_idx = idx
+    }
+  }
+  best_idx.to_byte()
+}

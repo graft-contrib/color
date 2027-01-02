@@ -1,0 +1,6 @@
+macro = true
+uses {
+  "graft-contrib/color",
+  "graft-lang/std/elab",
+  "moonbitlang/core/string",
+}

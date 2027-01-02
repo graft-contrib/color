@@ -1,0 +1,326 @@
+///|
+/// Illuminant whitepoint used for ambient viewing adaptation.
+#derive(Eq, Debug)
+pub(all) enum Whitepoint {
+  D65
+  D50
+  Custom(Double, Double, Double)
+}
+
+///|
+/// Display electro-optical transfer curve applied during display rendering.
+#derive(Eq, Debug)
+pub(all) enum TransferCurve {
+  Srgb
+  PureGamma(Double)
+  Linear
+}
+
+///|
+/// HDR-to-SDR tone-mapping curve applied in linear light before display encoding.
+#derive(Eq, Debug)
+pub(all) enum ToneMapper {
+  Clamp
+  Reinhard
+  AcesFilmic
+}
+
+///|
+/// Ambient viewing, gamut, transfer, and WCAG accessibility context threaded
+/// implicitly via Graft `using (ctx : ViewingContext)` / `given`.
+#derive(Eq, Debug)
+pub(all) struct ViewingContext {
+  whitepoint : Whitepoint
+  transfer : TransferCurve
+  tone_mapper : ToneMapper
+  min_contrast : Double
+  exposure : Double
+}
+
+///|
+/// Standard sRGB web viewing context targeting WCAG 2.1 AA (`4.5:1`).
+pub fn ViewingContext::srgb_aa() -> ViewingContext {
+  {
+    whitepoint: D65,
+    transfer: Srgb,
+    tone_mapper: Clamp,
+    min_contrast: WCAG_AA_CONTRAST,
+    exposure: 1.0,
+  }
+}
+
+///|
+/// High-contrast sRGB viewing context targeting WCAG 2.1 AAA (`7.0:1`).
+pub fn ViewingContext::srgb_aaa() -> ViewingContext {
+  {
+    whitepoint: D65,
+    transfer: Srgb,
+    tone_mapper: Clamp,
+    min_contrast: WCAG_AAA_CONTRAST,
+    exposure: 1.0,
+  }
+}
+
+///|
+/// Scene-referred HDR viewing context with ACES filmic tone mapping.
+pub fn ViewingContext::hdr_filmic(exposure~ : Double = 1.0) -> ViewingContext {
+  {
+    whitepoint: D65,
+    transfer: Srgb,
+    tone_mapper: AcesFilmic,
+    min_contrast: WCAG_AA_CONTRAST,
+    exposure,
+  }
+}
+
+///|
+/// Print-proofing D50 viewing context with pure 2.2 gamma.
+pub fn ViewingContext::d50_print() -> ViewingContext {
+  {
+    whitepoint: D50,
+    transfer: PureGamma(2.2),
+    tone_mapper: Reinhard,
+    min_contrast: WCAG_AA_CONTRAST,
+    exposure: 1.0,
+  }
+}
+
+///|
+fn aces_channel(x : Double) -> Double {
+  let v = if x > 0.0 { x } else { 0.0 }
+  let a = 2.51
+  let b = 0.03
+  let c = 2.43
+  let d = 0.59
+  let e = 0.14
+  clamp01((v * (a * v + b)) / (v * (c * v + d) + e))
+}
+
+///|
+fn tone_map_scalar(x : Double, mapper : ToneMapper) -> Double {
+  let v = if x > 0.0 { x } else { 0.0 }
+  match mapper {
+    Clamp => clamp01(v)
+    Reinhard => v / (1.0 + v)
+    AcesFilmic => aces_channel(v)
+  }
+}
+
+///|
+/// Applies a display electro-optical transfer curve (`Srgb`, `PureGamma`, or `Linear`).
+pub fn apply_transfer(x : Double, curve : TransferCurve) -> Double {
+  let c = clamp01(x)
+  match curve {
+    Srgb => @color.linear_to_srgb(c)
+    Linear => c
+    PureGamma(gamma) => {
+      let g = if gamma > 0.01 { gamma } else { 2.2 }
+      @math.pow(c, 1.0 / g)
+    }
+  }
+}
+
+///|
+fn whitepoint_scale(wp : Whitepoint) -> (Double, Double, Double) {
+  match wp {
+    D65 => (1.0, 1.0, 1.0)
+    D50 => (D50_X / D65_X, D50_Y / D65_Y, D50_Z / D65_Z)
+    Custom(x, y, z) => (x / D65_X, y / D65_Y, z / D65_Z)
+  }
+}
+
+///|
+/// Applies ambient exposure, whitepoint chromatic adaptation, and tone mapping
+/// in scene-referred linear light using the implicit `ViewingContext`.
+pub fn tone_map(
+  c : @model.TypedColor[@model.LinearRgb, @model.Straight],
+) using (
+  ctx : ViewingContext,
+) -> @model.TypedColor[@model.LinearRgb, @model.Straight] {
+  let exp = if ctx.exposure > 0.0 { ctx.exposure } else { 1.0 }
+  let (wx, wy, wz) = whitepoint_scale(ctx.whitepoint)
+  let (x, y, z) = @model.linear_srgb_to_xyz(c.c0 * exp, c.c1 * exp, c.c2 * exp)
+  let (lr, lg, lb) = @model.xyz_to_linear_srgb(x * wx, y * wy, z * wz)
+  @model.TypedColor::from_channels(
+    tone_map_scalar(lr, ctx.tone_mapper),
+    tone_map_scalar(lg, ctx.tone_mapper),
+    tone_map_scalar(lb, ctx.tone_mapper),
+    clamp01(c.a),
+  )
+}
+
+///|
+fn[S : @model.SpaceCodec, A : @model.AlphaCodec] to_linear_straight_generic(
+  c : @model.TypedColor[S, A],
+) -> @model.TypedColor[@model.LinearRgb, @model.Straight] {
+  let a = clamp01(c.a)
+  let (c0, c1, c2) = if A::is_premul_alpha() {
+    S::unpremul_channels(c.c0, c.c1, c.c2, a)
+  } else {
+    (c.c0, c.c1, c.c2)
+  }
+  let (lr, lg, lb) = S::decode_linear_rgb(c0, c1, c2)
+  @model.TypedColor::from_channels(lr, lg, lb, a)
+}
+
+///|
+/// Renders any `TypedColor[S, A]` to an 8-bit display `@color.Color` through
+/// the ambient `ViewingContext` (exposure, whitepoint, tone mapper, and transfer curve).
+pub fn[S : @model.SpaceCodec, A : @model.AlphaCodec] render_display(
+  c : @model.TypedColor[S, A],
+) using (ctx : ViewingContext) -> @color.Color {
+  let lin = to_linear_straight_generic(c)
+  let mapped = tone_map(lin)
+  let r = (apply_transfer(mapped.c0, ctx.transfer) * 255.0 +
+    0.5).floor().to_int()
+  let g = (apply_transfer(mapped.c1, ctx.transfer) * 255.0 +
+    0.5).floor().to_int()
+  let b = (apply_transfer(mapped.c2, ctx.transfer) * 255.0 +
+    0.5).floor().to_int()
+  let a = (clamp01(mapped.a) * 255.0 + 0.5).floor().to_int()
+  @color.Color::rgba(r, g, b, a)
+}
+
+///|
+/// Computes whitepoint-adapted relative luminance under the ambient `ViewingContext`.
+pub fn[S : @model.SpaceCodec, A : @model.AlphaCodec] ambient_luminance(
+  c : @model.TypedColor[S, A],
+) using (ctx : ViewingContext) -> Double {
+  let lin = to_linear_straight_generic(c)
+  let mapped = tone_map(lin)
+  0.2126 * clamp01(mapped.c0) + 0.7152 * clamp01(mapped.c1) +
+    0.0722 * clamp01(mapped.c2)
+}
+
+///|
+/// Returns `true` when `fg` over `bg` satisfies the ambient `ViewingContext`'s
+/// `min_contrast` WCAG target.
+pub fn[S1 : @model.SpaceCodec, A1 : @model.AlphaCodec, S2 : @model.SpaceCodec, A2 : @model.AlphaCodec] meets_contrast(
+  fg : @model.TypedColor[S1, A1],
+  bg : @model.TypedColor[S2, A2],
+) using (ctx : ViewingContext) -> Bool {
+  let l1_lin = to_linear_straight_generic(fg)
+  let l2_lin = to_linear_straight_generic(bg)
+  let l1 = 0.2126 * clamp01(l1_lin.c0) + 0.7152 * clamp01(l1_lin.c1) +
+    0.0722 * clamp01(l1_lin.c2)
+  let l2 = 0.2126 * clamp01(l2_lin.c0) + 0.7152 * clamp01(l2_lin.c1) +
+    0.0722 * clamp01(l2_lin.c2)
+  let hi = if l1 > l2 { l1 } else { l2 }
+  let lo = if l1 < l2 { l1 } else { l2 }
+  (hi + 0.05) / (lo + 0.05) >= ctx.min_contrast
+}
+
+///|
+fn[S : @model.SpaceCodec] eval_oklch_cand_in_space(
+  l_val : Double,
+  chroma : Double,
+  hue : Double,
+  alpha : Double,
+  bg_lum : Double,
+) -> (@model.TypedColor[S, @model.Straight], Double) {
+  let (lr, lg, lb) = @model.oklch_to_linear_triple(l_val, chroma, hue)
+  let (e0, e1, e2) = S::encode_linear_rgb(lr, lg, lb)
+  let cand : @model.TypedColor[S, @model.Straight] = @model.TypedColor::from_channels(
+    e0,
+    e1,
+    e2,
+    alpha,
+  )
+  let (dlr, dlg, dlb) = S::decode_linear_rgb(e0, e1, e2)
+  let l1 = 0.2126 * clamp01(dlr) + 0.7152 * clamp01(dlg) + 0.0722 * clamp01(dlb)
+  (cand, wcag_contrast_from_lums(l1, bg_lum))
+}
+
+///|
+/// Adjusts `fg` in full-precision OKLCH lightness (preserving wide-gamut chroma
+/// and hue without 8-bit sRGB quantization) until it satisfies the ambient
+/// `ViewingContext`'s `min_contrast` against `bg`, returning `TypedColor[S, Straight]`.
+pub fn[S : @model.SpaceCodec] adapt_contrast(
+  fg : @model.TypedColor[S, @model.Straight],
+  bg : @model.TypedColor[S, @model.Straight],
+) using (ctx : ViewingContext) -> @model.TypedColor[S, @model.Straight] {
+  if meets_contrast(fg, bg) {
+    return fg
+  }
+  let alpha = clamp01(fg.a)
+  let (fg_lr, fg_lg, fg_lb) = S::decode_linear_rgb(fg.c0, fg.c1, fg.c2)
+  let (bg_lr, bg_lg, bg_lb) = S::decode_linear_rgb(bg.c0, bg.c1, bg.c2)
+  let bg_lum = 0.2126 * clamp01(bg_lr) + 0.7152 * clamp01(bg_lg) +
+    0.0722 * clamp01(bg_lb)
+  let (l0_raw, c0, h0) = @model.linear_to_oklch_triple(fg_lr, fg_lg, fg_lb)
+  let l0 = clamp01(l0_raw)
+  let go_lighter = bg_lum < 0.5
+  let primary_end = if go_lighter { 1.0 } else { 0.0 }
+  let opp_end = if go_lighter { 0.0 } else { 1.0 }
+  let (prim_c, prim_r) = eval_oklch_cand_in_space(
+    primary_end,
+    c0,
+    h0,
+    alpha,
+    bg_lum,
+  )
+  let (prim_achrom, prim_achrom_r) = eval_oklch_cand_in_space(
+    primary_end,
+    0.0,
+    h0,
+    alpha,
+    bg_lum,
+  )
+  let (opp_c, opp_r) = eval_oklch_cand_in_space(opp_end, c0, h0, alpha, bg_lum)
+  let (opp_achrom, opp_achrom_r) = eval_oklch_cand_in_space(
+    opp_end,
+    0.0,
+    h0,
+    alpha,
+    bg_lum,
+  )
+  let (target_lighter, use_chroma, fallback_cand, fallback_r) = if prim_r >=
+    ctx.min_contrast {
+    (go_lighter, true, prim_c, prim_r)
+  } else if prim_achrom_r >= ctx.min_contrast {
+    (go_lighter, false, prim_achrom, prim_achrom_r)
+  } else if opp_r >= ctx.min_contrast {
+    (!go_lighter, true, opp_c, opp_r)
+  } else if opp_achrom_r >= ctx.min_contrast {
+    (!go_lighter, false, opp_achrom, opp_achrom_r)
+  } else if opp_achrom_r > prim_achrom_r {
+    return opp_achrom
+  } else {
+    return prim_achrom
+  }
+  let mut lo = if target_lighter { l0 } else { 0.0 }
+  let mut hi = if target_lighter { 1.0 } else { l0 }
+  let mut best = fallback_cand
+  let mut best_ok = fallback_r >= ctx.min_contrast
+  let search_c = if use_chroma { c0 } else { 0.0 }
+  for _ in 0..<28 {
+    let mid = (lo + hi) * 0.5
+    let (cand, ratio) = eval_oklch_cand_in_space(
+      mid,
+      search_c,
+      h0,
+      alpha,
+      bg_lum,
+    )
+    if ratio >= ctx.min_contrast {
+      best = cand
+      best_ok = true
+      if target_lighter { hi = mid } else { lo = mid }
+    } else if target_lighter { lo = mid } else { hi = mid }
+  }
+  if best_ok { best } else { fallback_cand }
+}
+
+///|
+/// Checks whether every entry in a contrast report meets the ambient
+/// `ViewingContext`'s `min_contrast`.
+pub fn report_meets_wcag(report : Array[(String, Double)]) using (
+  ctx : ViewingContext,
+) -> Bool {
+  for entry in report {
+    if entry.1 < ctx.min_contrast {
+      return false
+    }
+  }
+  true
+}

@@ -1,0 +1,14 @@
+import {
+  "graft-contrib/color",
+  "graft-contrib/color/space/model",
+  "moonbitlang/core/math",
+}
+
+import {
+  "graft-contrib/color",
+  "graft-contrib/color/space/model",
+} for "test"
+
+pkgtype(kind: "library")
+
+supported_targets = "all"

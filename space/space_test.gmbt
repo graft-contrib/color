@@ -1,0 +1,568 @@
+///|
+#derive(Eq, Debug)
+pub(all) struct UiTheme {
+  text : @color.Color
+  accent : @model.TypedColor[@model.Oklch, @model.Straight]
+  surface_fg : @model.TypedColor[@model.Srgb, @model.Straight]
+}
+
+///|
+test "color/space: compile-time space conversion, premul roundtrip, and LinearRgb+Premul blend_over" {
+  // Exact identity conversion short-circuits
+  let red_srgb : @model.TypedColor[@model.Srgb, @model.Straight] = @space.srgb(
+    1.0,
+    0.0,
+    0.0,
+  )
+  let same : @model.TypedColor[@model.Srgb, @model.Straight] = @space.convert[@model.Srgb, @model.Srgb, @model.Straight](
+    red_srgb,
+  )
+  assert_eq(same, red_srgb)
+
+  // Srgb -> LinearRgb -> Oklab -> Oklch -> DisplayP3 -> Xyz -> Srgb roundtrip
+  let accent : @model.TypedColor[@model.Srgb, @model.Straight] = @space.from_srgb8[@model.Srgb](
+    @color.Color::from_hex_rgb(0x3B82F6U),
+  )
+  let lin : @model.TypedColor[@model.LinearRgb, @model.Straight] = @space.convert[@model.Srgb, @model.LinearRgb, @model.Straight](
+    accent,
+  )
+  let lab : @model.TypedColor[@model.Oklab, @model.Straight] = @space.convert[@model.LinearRgb, @model.Oklab, @model.Straight](
+    lin,
+  )
+  let lch : @model.TypedColor[@model.Oklch, @model.Straight] = @space.convert[@model.Oklab, @model.Oklch, @model.Straight](
+    lab,
+  )
+  let p3 : @model.TypedColor[@model.DisplayP3, @model.Straight] = @space.convert[@model.Oklch, @model.DisplayP3, @model.Straight](
+    lch,
+  )
+  let xyz_c : @model.TypedColor[@model.Xyz, @model.Straight] = @space.convert[@model.DisplayP3, @model.Xyz, @model.Straight](
+    p3,
+  )
+  let back = @space.to_srgb8(xyz_c)
+  assert_true((back.r.to_int() - 0x3B).abs() <= 1)
+  assert_true((back.g.to_int() - 0x82).abs() <= 1)
+  assert_true((back.b.to_int() - 0xF6).abs() <= 1)
+
+  // Alpha state transitions (Straight <-> Premul) & physically accurate LinearRgb+Premul blend_over
+  let fg_lin : @model.TypedColor[@model.LinearRgb, @model.Straight] = @space.linear_rgb(
+    1.0,
+    0.0,
+    0.0,
+    a=0.5,
+  )
+  let bg_lin : @model.TypedColor[@model.LinearRgb, @model.Straight] = @space.linear_rgb(
+    0.0,
+    0.0,
+    1.0,
+    a=1.0,
+  )
+  let fg_pm : @model.TypedColor[@model.LinearRgb, @model.Premul] = @space.to_premul(
+    fg_lin,
+  )
+  let bg_pm : @model.TypedColor[@model.LinearRgb, @model.Premul] = @space.to_premul(
+    bg_lin,
+  )
+  let comp : @model.TypedColor[@model.LinearRgb, @model.Premul] = @space.blend_over(
+    fg_pm,
+    bg_pm,
+  )
+  let comp_straight : @model.TypedColor[@model.LinearRgb, @model.Straight] = @space.to_straight(
+    comp,
+  )
+  let (r, g, b) = comp_straight.channels()
+  assert_true((r - 0.5).abs() < 1.0e-9)
+  assert_true(g.abs() < 1.0e-9)
+  assert_true((b - 0.5).abs() < 1.0e-9)
+  assert_true((comp_straight.alpha() - 1.0).abs() < 1.0e-9)
+
+  // Converting Premul colors across spaces preserves premultiplied state
+  let srgb_pm : @model.TypedColor[@model.Srgb, @model.Premul] = @space.convert[@model.LinearRgb, @model.Srgb, @model.Premul](
+    fg_pm,
+  )
+  let back_lin_pm : @model.TypedColor[@model.LinearRgb, @model.Premul] = @space.convert[@model.Srgb, @model.LinearRgb, @model.Premul](
+    srgb_pm,
+  )
+  let (br, _, _) = back_lin_pm.channels()
+  assert_true((br - 0.5).abs() < 1.0e-6)
+}
+
+///|
+test "color/space: lerp, mix_oklch, cross-space contrast_ratio, and ColorSpace assoc trait" {
+  let red : @model.TypedColor[@model.Srgb, @model.Straight] = @space.srgb(
+    1.0,
+    0.0,
+    0.0,
+  )
+  let clear : @model.TypedColor[@model.Srgb, @model.Straight] = @space.srgb(
+    0.0,
+    0.0,
+    0.0,
+    a=0.0,
+  )
+  let mid_straight = @space.lerp(red, clear, 0.5)
+  let (mr, mg, mb) = mid_straight.channels()
+  // Premultiplied interpolation avoids dark fringes when fading to transparent
+  assert_true((mr - 1.0).abs() < 1.0e-9)
+  assert_true(mg.abs() < 1.0e-9)
+  assert_true(mb.abs() < 1.0e-9)
+  assert_true((mid_straight.alpha() - 0.5).abs() < 1.0e-9)
+
+  // Polar OKLCH hue interpolation
+  let c0 : @model.TypedColor[@model.Oklch, @model.Straight] = @space.oklch(
+    0.65,
+    0.18,
+    20.0,
+  )
+  let c1 : @model.TypedColor[@model.Oklch, @model.Straight] = @space.oklch(
+    0.65,
+    0.18,
+    340.0,
+  )
+  let short_mid = @space.mix_oklch(
+    c0,
+    c1,
+    0.5,
+    hue=@color.HueInterpolation::Shorter,
+  )
+  let long_mid = @space.mix_oklch(
+    c0,
+    c1,
+    0.5,
+    hue=@color.HueInterpolation::Longer,
+  )
+  let (_, _, h_short) = short_mid.channels()
+  let (_, _, h_long) = long_mid.channels()
+  assert_true(h_short < 1.0 || h_short > 359.0)
+  assert_true((h_long - 180.0).abs() < 1.0)
+
+  // `lerp` on polar Oklch delegates to shortest-arc mix_oklch (wraps 20° -> 340° through 0°, NOT 180°)
+  let lerp_lch : @model.TypedColor[@model.Oklch, @model.Straight] = @space.lerp(
+    c0,
+    c1,
+    0.5,
+  )
+  let (_, _, h_lerp) = lerp_lch.channels()
+  assert_true(h_lerp < 1.0 || h_lerp > 359.0)
+  let lerp_lch_pm : @model.TypedColor[@model.Oklch, @model.Premul] = @space.lerp(
+    @space.to_premul(c0),
+    @space.to_premul(c1),
+    0.5,
+  )
+  let lerp_lch_straight : @model.TypedColor[@model.Oklch, @model.Straight] = @space.to_straight(
+    lerp_lch_pm,
+  )
+  let (_, _, h_lerp_pm) = lerp_lch_straight.channels()
+  assert_true(h_lerp_pm < 1.0 || h_lerp_pm > 359.0)
+
+  // IsLinear[S] Match Type predicate across all 8 color spaces
+  assert_true(@space.is_linear_space[@model.LinearRgb]())
+  assert_true(@space.is_linear_space[@model.Xyz]())
+  assert_false(@space.is_linear_space[@model.Srgb]())
+  assert_false(@space.is_linear_space[@model.Oklab]())
+  assert_false(@space.is_linear_space[@model.Oklch]())
+  assert_false(@space.is_linear_space[@model.Hsl]())
+  assert_false(@space.is_linear_space[@model.Lab]())
+  assert_false(@space.is_linear_space[@model.DisplayP3]())
+
+  // SpaceGamut[S] Match Type across all 8 color spaces
+  assert_eq(@space.gamut_label[@model.Srgb](), "srgb")
+  assert_eq(@space.gamut_label[@model.LinearRgb](), "srgb")
+  assert_eq(@space.gamut_label[@model.Hsl](), "srgb")
+  assert_eq(@space.gamut_label[@model.DisplayP3](), "display-p3")
+  assert_eq(@space.gamut_label[@model.Oklab](), "unbounded")
+  assert_eq(@space.gamut_label[@model.Oklch](), "unbounded")
+  assert_eq(@space.gamut_label[@model.Lab](), "unbounded")
+  assert_eq(@space.gamut_label[@model.Xyz](), "unbounded")
+
+  // ConvertPath[From, To] Match Type classification
+  assert_eq(@space.convert_path_name[@model.Srgb, @model.Srgb](), "identity")
+  assert_eq(
+    @space.convert_path_name[@model.Oklab, @model.Oklch](),
+    "direct_polar",
+  )
+  assert_eq(
+    @space.convert_path_name[@model.Srgb, @model.LinearRgb](),
+    "direct_transfer",
+  )
+  assert_eq(
+    @space.convert_path_name[@model.Srgb, @model.Hsl](),
+    "direct_cylindrical",
+  )
+  assert_eq(@space.convert_path_name[@model.Lab, @model.Xyz](), "direct_cie")
+  assert_eq(
+    @space.convert_path_name[@model.DisplayP3, @model.Xyz](),
+    "direct_matrix",
+  )
+  assert_eq(
+    @space.convert_path_name[@model.Hsl, @model.Oklch](),
+    "via_linear_rgb",
+  )
+
+  // Direct Srgb <-> Hsl and Lab <-> Xyz roundtrips
+  let srgb_src = @space.srgb(0.23, 0.51, 0.96)
+  let as_hsl = @space.convert[@model.Srgb, @model.Hsl, @model.Straight](
+    srgb_src,
+  )
+  let hsl_back = @space.convert[@model.Hsl, @model.Srgb, @model.Straight](
+    as_hsl,
+  )
+  let (hr, hg, hb) = hsl_back.channels()
+  assert_true((hr - 0.23).abs() < 1.0e-6)
+  assert_true((hg - 0.51).abs() < 1.0e-6)
+  assert_true((hb - 0.96).abs() < 1.0e-6)
+
+  let as_lab = @space.convert[@model.Srgb, @model.Lab, @model.Straight](
+    srgb_src,
+  )
+  let as_xyz = @space.convert[@model.Lab, @model.Xyz, @model.Straight](as_lab)
+  let lab_back = @space.convert[@model.Xyz, @model.Lab, @model.Straight](as_xyz)
+  let (ll0, la0, lb0) = as_lab.channels()
+  let (ll1, la1, lb1) = lab_back.channels()
+  assert_true((ll0 - ll1).abs() < 1.0e-6)
+  assert_true((la0 - la1).abs() < 1.0e-6)
+  assert_true((lb0 - lb1).abs() < 1.0e-6)
+
+  // BlendResult[S1, S2] Match Type checked same-space blending
+  let blended_srgb = @space.blend_checked(red, clear, 0.5)
+  assert_true((blended_srgb.alpha() - 0.5).abs() < 1.0e-9)
+  let blended_lab = @space.blend_checked[@model.Lab, @model.Lab, @model.Straight](
+    @space.lab(20.0, 10.0, -10.0),
+    @space.lab(80.0, 30.0, 10.0),
+    0.5,
+  )
+  let (bl, ba, bb) = blended_lab.channels()
+  assert_true((bl - 50.0).abs() < 1.0e-9)
+  assert_true((ba - 20.0).abs() < 1.0e-9)
+  assert_true(bb.abs() < 1.0e-9)
+
+  // Cross-space WCAG contrast_ratio (Oklch fg over LinearRgb Premul bg)
+  let white_lch : @model.TypedColor[@model.Oklch, @model.Straight] = @space.from_srgb8[@model.Oklch](
+    @color.Color::white(),
+  )
+  let black_lin : @model.TypedColor[@model.LinearRgb, @model.Straight] = @space.linear_rgb(
+    0.0,
+    0.0,
+    0.0,
+  )
+  let black_lin_pm : @model.TypedColor[@model.LinearRgb, @model.Premul] = @space.to_premul(
+    black_lin,
+  )
+  let ratio = @space.contrast_ratio(white_lch, black_lin_pm)
+  assert_true(ratio > 20.9 && ratio <= 21.01)
+
+  // Space labels, ColorSpace assoc trait, & AlphaState contract
+  assert_eq(@space.space_label[@model.Oklch](), "oklch")
+  assert_eq(@space.space_label[@model.LinearRgb](), "linear-rgb")
+  assert_eq(@model.describe_space(@model.Srgb::{ }), "srgb (nonlinear)")
+  assert_eq(@model.describe_space(@model.LinearRgb::{ }), "linear-rgb (linear)")
+  let p3_gamut : @model.DisplayP3Gamut = @model.space_gamut(
+    @model.DisplayP3::{ },
+  )
+  assert_eq(@model.Gamut::gamut_name(p3_gamut), "display-p3")
+  let lch_ch_in : @model.OklchChannels = { l: 0.65, c: 0.16, h: 220.0, }
+  let lin_from_ch = @space.from_space_channels(@model.Oklch::{ }, lch_ch_in)
+  let lch_ch_back : @model.OklchChannels = @space.to_space_channels(
+    @model.Oklch::{ },
+    lin_from_ch,
+  )
+  assert_true((lch_ch_back.l - 0.65).abs() < 1.0e-5)
+  assert_true((lch_ch_back.c - 0.16).abs() < 1.0e-5)
+  assert_true((lch_ch_back.h - 220.0).abs() < 1.0e-3)
+  assert_false(@model.AlphaState::is_premultiplied(@model.Straight::{ }))
+  assert_true(@model.AlphaState::is_premultiplied(@model.Premul::{ }))
+}
+
+///|
+test "color/space: Hsl Premul channel soundness, cylindrical Hsl lerp, and viewing pipeline" {
+  // Exact cyan Hsl premul/unpremul roundtrip: hue c0=180° stays invariant while s,l scale by alpha
+  let cyan_hsl : @model.TypedColor[@model.Hsl, @model.Straight] = @space.hsl(
+    180.0,
+    1.0,
+    0.5,
+    a=0.5,
+  )
+  let cyan_pm : @model.TypedColor[@model.Hsl, @model.Premul] = @space.to_premul(
+    cyan_hsl,
+  )
+  let (ph, ps, pl) = cyan_pm.channels()
+  assert_true((ph - 180.0).abs() < 1.0e-9)
+  assert_true((ps - 0.5).abs() < 1.0e-9)
+  assert_true((pl - 0.25).abs() < 1.0e-9)
+  let cyan_back = @space.to_straight(cyan_pm)
+  let (uh, us, ul) = cyan_back.channels()
+  assert_true((uh - 180.0).abs() < 1.0e-9)
+  assert_true((us - 1.0).abs() < 1.0e-9)
+  assert_true((ul - 0.5).abs() < 1.0e-9)
+
+  // SwatchColor::swatch_srgb8 / from_swatch_srgb8 on TypedColor[Hsl, Premul]
+  let cyan_swatch = @model.SwatchColor::swatch_srgb8(cyan_pm)
+  assert_eq(cyan_swatch.r, b'\x00')
+  assert_eq(cyan_swatch.g, b'\xFF')
+  assert_eq(cyan_swatch.b, b'\xFF')
+  assert_true((cyan_swatch.a.to_int() - 128).abs() <= 1)
+
+  // to_linear_straight_generic (render_display, ambient_luminance, meets_contrast) on TypedColor[Hsl, Premul]
+  {
+    given ctx : @space.ViewingContext = @space.ViewingContext::srgb_aa()
+    let rendered = @space.render_display(cyan_pm)
+    assert_eq(rendered.r, b'\x00')
+    assert_eq(rendered.g, b'\xFF')
+    assert_eq(rendered.b, b'\xFF')
+    assert_true((rendered.a.to_int() - 128).abs() <= 1)
+    // Cyan luminance = 0.7152 + 0.0722 = 0.7874 (not dark red 0.2126*0.05)
+    let lum = @space.ambient_luminance(cyan_pm)
+    assert_true((lum - 0.7874).abs() < 0.01)
+    let black_hsl_pm = @space.to_premul[@model.Hsl](@space.hsl(0.0, 0.0, 0.0))
+    assert_true(@space.meets_contrast(cyan_pm, black_hsl_pm))
+  }
+
+  // Cylindrical Hsl lerp: shortest-arc hue wrap across 0°/360° (350°..10° -> 0°, NEVER 180°!)
+  let h350 : @model.TypedColor[@model.Hsl, @model.Straight] = @space.hsl(
+    350.0,
+    1.0,
+    0.5,
+  )
+  let h10 : @model.TypedColor[@model.Hsl, @model.Straight] = @space.hsl(
+    10.0,
+    1.0,
+    0.5,
+  )
+  let mid_hsl = @space.lerp(h350, h10, 0.5)
+  let (mh, ms, ml) = mid_hsl.channels()
+  assert_true(mh < 1.0 || mh > 359.0)
+  assert_true((ms - 1.0).abs() < 1.0e-9)
+  assert_true((ml - 0.5).abs() < 1.0e-9)
+
+  // Reverse direction 10°..350° -> 0° and Premul parity
+  let mid_rev = @space.lerp(h10, h350, 0.5)
+  let (mrh, _, _) = mid_rev.channels()
+  assert_true(mrh < 1.0 || mrh > 359.0)
+  let mid_pm : @model.TypedColor[@model.Hsl, @model.Premul] = @space.lerp(
+    @space.to_premul(h350),
+    @space.to_premul(h10),
+    0.5,
+  )
+  let mid_pm_s : @model.TypedColor[@model.Hsl, @model.Straight] = @space.to_straight(
+    mid_pm,
+  )
+  let (mph, mps, mpl) = mid_pm_s.channels()
+  assert_true(mph < 1.0 || mph > 359.0)
+  assert_true((mps - 1.0).abs() < 1.0e-9)
+  assert_true((mpl - 0.5).abs() < 1.0e-9)
+
+  // Transparent-fade hue stability: fading 240° blue to transparent keeps hue at 240°!
+  let blue_hsl : @model.TypedColor[@model.Hsl, @model.Straight] = @space.hsl(
+    240.0,
+    1.0,
+    0.5,
+    a=1.0,
+  )
+  let clear_hsl : @model.TypedColor[@model.Hsl, @model.Straight] = @space.hsl(
+    0.0,
+    0.0,
+    0.0,
+    a=0.0,
+  )
+  let fade_s = @space.lerp(blue_hsl, clear_hsl, 0.5)
+  let (fh, fs, fl) = fade_s.channels()
+  assert_true((fh - 240.0).abs() < 1.0e-9)
+  assert_true((fs - 1.0).abs() < 1.0e-9)
+  assert_true((fl - 0.5).abs() < 1.0e-9)
+  assert_true((fade_s.alpha() - 0.5).abs() < 1.0e-9)
+
+  let fade_pm : @model.TypedColor[@model.Hsl, @model.Premul] = @space.lerp(
+    @space.to_premul(blue_hsl),
+    @space.to_premul(clear_hsl),
+    0.5,
+  )
+  let fade_pm_s : @model.TypedColor[@model.Hsl, @model.Straight] = @space.to_straight(
+    fade_pm,
+  )
+  let (fph, fps, fpl) = fade_pm_s.channels()
+  assert_true((fph - 240.0).abs() < 1.0e-9)
+  assert_true((fps - 1.0).abs() < 1.0e-9)
+  assert_true((fpl - 0.5).abs() < 1.0e-9)
+  assert_true((fade_pm.alpha() - 0.5).abs() < 1.0e-9)
+
+  // Achromatic endpoint hue stability
+  let gray_hsl : @model.TypedColor[@model.Hsl, @model.Straight] = @space.hsl(
+    0.0,
+    0.0,
+    0.5,
+  )
+  let desat_mid = @space.lerp[@model.Hsl, @model.Straight](
+    @space.hsl(200.0, 0.8, 0.5),
+    gray_hsl,
+    0.5,
+  )
+  let (dh, ds, _) = desat_mid.channels()
+  assert_true((dh - 200.0).abs() < 1.0e-9)
+  assert_true((ds - 0.4).abs() < 1.0e-9)
+}
+
+///|
+test "color/space: NamedTuple ChannelRow algebra, FromStruct, and All theme auditing" {
+  let c : @model.TypedColor[@model.Srgb, @model.Straight] = @space.srgb(
+    0.25,
+    0.5,
+    0.75,
+    a=0.8,
+  )
+  let row = @space.to_row(c)
+  assert_true((row.r - 0.25).abs() < 1.0e-9)
+  assert_true((row.g - 0.5).abs() < 1.0e-9)
+  assert_true((row.b - 0.75).abs() < 1.0e-9)
+  assert_true((row.a - 0.8).abs() < 1.0e-9)
+  assert_eq(@space.from_row[@model.Srgb](row), c)
+
+  let lch : @model.TypedColor[@model.Oklch, @model.Straight] = @space.oklch(
+    0.7,
+    0.15,
+    180.0,
+  )
+  let lch_row = @space.to_row(lch)
+  assert_true((lch_row.l - 0.7).abs() < 1.0e-9)
+  assert_true((lch_row.c - 0.15).abs() < 1.0e-9)
+  assert_true((lch_row.h - 180.0).abs() < 1.0e-9)
+  assert_eq(@space.channel_names[@model.Oklch](), ["l", "c", "h", "a"])
+  assert_eq(@space.channel_names[@model.Hsl](), ["h", "s", "l", "a"])
+  assert_eq(@space.channel_names[@model.Lab](), ["l", "a_ch", "b_ch", "a"])
+  assert_eq(@space.channel_names[@model.Xyz](), ["x", "y", "z", "a"])
+
+  // Per-channel NamedTuple row transforms
+  let doubled = @space.map_channels(row, fn(x) { x * 2.0 })
+  let clamped = @space.clamp_row(doubled, 0.0, 1.0)
+  assert_true((clamped.r - 0.5).abs() < 1.0e-9)
+  assert_true((clamped.g - 1.0).abs() < 1.0e-9)
+  assert_true((clamped.b - 1.0).abs() < 1.0e-9)
+  assert_true((clamped.a - 1.0).abs() < 1.0e-9)
+
+  let lerped = @space.lerp_row(
+    #(r = 0.0, g = 0.2, b = 0.4),
+    #(r = 1.0, g = 0.8, b = 0.6),
+    0.5,
+  )
+  assert_true((lerped.r - 0.5).abs() < 1.0e-9)
+  assert_true((lerped.g - 0.5).abs() < 1.0e-9)
+  assert_true((lerped.b - 0.5).abs() < 1.0e-9)
+
+  let rgb_only = @space.drop_alpha(row)
+  assert_true((rgb_only.r - 0.25).abs() < 1.0e-9)
+  assert_true((rgb_only.b - 0.75).abs() < 1.0e-9)
+
+  // FromStruct + All structural theme check and transform across heterogeneous swatch types
+  let bg = @color.Color::from_hex_rgb(0x1A1B26U)
+  let theme : UiTheme = {
+    text: @color.Color::from_hex_rgb(0xC0CAF5U),
+    accent: @space.oklch(0.75, 0.15, 250.0),
+    surface_fg: @space.srgb(0.9, 0.92, 0.98),
+  }
+  assert_eq(
+    @space.theme_swatch_names[UiTheme](),
+    ["text", "accent", "surface_fg"],
+  )
+  let report = @space.theme_contrast_report(theme, bg)
+  assert_eq(report.length(), 3)
+  assert_eq(report[0].0, "text")
+  assert_true(report[0].1 >= 10.0)
+  assert_eq(report[1].0, "accent")
+  assert_true(report[1].1 >= 4.5)
+
+  let darkened = @space.map_theme_struct(
+    theme,
+    fn(col : @color.Color) { col.darken(0.1) },
+  )
+  assert_true(
+    darkened.text.relative_luminance() < theme.text.relative_luminance(),
+  )
+}
+
+///|
+fn check_ambient_aa(
+  dim_fg : @model.TypedColor[@model.Oklch, @model.Straight],
+  bg : @model.TypedColor[@model.Oklch, @model.Straight],
+  bg_hex : @color.Color,
+  theme : UiTheme,
+) using (ctx : @space.ViewingContext) -> Bool {
+  let ok_before = @space.meets_contrast(dim_fg, bg)
+  let adapted = @space.adapt_contrast(dim_fg, bg)
+  let ok_after = @space.meets_contrast(adapted, bg)
+  let report = @space.theme_contrast_report(theme, bg_hex)
+  !ok_before && ok_after && @space.report_meets_wcag(report)
+}
+
+///|
+fn check_ambient_hdr(
+  hdr_sun : @model.TypedColor[@model.LinearRgb, @model.Straight],
+) using (ctx : @space.ViewingContext) -> (@color.Color, Double) {
+  let mapped = @space.tone_map(hdr_sun)
+  let (mr, mg, mb) = mapped.channels()
+  if !(mr > mg && mg > mb && mr <= 1.0 && mb > 0.0) {
+    abort("expected monotonic filmic tone mapping")
+  }
+  (@space.render_display(hdr_sun), @space.ambient_luminance(hdr_sun))
+}
+
+///|
+test "color/space: using/given ambient ViewingContext for tone mapping, display, and WCAG" {
+  let bg_hex = @color.Color::from_hex_rgb(0x1A1B26U)
+  let bg : @model.TypedColor[@model.Oklch, @model.Straight] = @space.from_srgb8[@model.Oklch](
+    bg_hex,
+  )
+  let dim_fg : @model.TypedColor[@model.Oklch, @model.Straight] = @space.from_srgb8[@model.Oklch](
+    @color.Color::from_hex_rgb(0x565F89U),
+  )
+  let theme : UiTheme = {
+    text: @color.Color::from_hex_rgb(0xC0CAF5U),
+    accent: @space.oklch(0.75, 0.15, 250.0),
+    surface_fg: @space.srgb(0.9, 0.92, 0.98),
+  }
+
+  // WCAG AA ambient context via `given` (cross-package implicit threading)
+  {
+    given ctx : @space.ViewingContext = @space.ViewingContext::srgb_aa()
+    assert_true(check_ambient_aa(dim_fg, bg, bg_hex, theme))
+  }
+
+  // WCAG AAA ambient context requires >= 7.0:1 via implicit `given`
+  {
+    given ctx : @space.ViewingContext = @space.ViewingContext::srgb_aaa()
+    let adapted_aaa : @model.TypedColor[@model.Oklch, @model.Straight] = @space.adapt_contrast(
+      dim_fg,
+      bg,
+    )
+    assert_true(@space.meets_contrast(adapted_aaa, bg))
+    assert_true(@space.contrast_ratio(adapted_aaa, bg) >= 7.0)
+  }
+
+  // Full-precision wide-gamut DisplayP3 adapt_contrast (no 8-bit sRGB clipping)
+  {
+    given ctx : @space.ViewingContext = @space.ViewingContext::srgb_aa()
+    let p3_dark_bg = @space.display_p3(0.15, 0.15, 0.18)
+    let p3_vivid_fg = @space.display_p3(0.85, 0.0, 0.0)
+    assert_false(@space.meets_contrast(p3_vivid_fg, p3_dark_bg))
+    let p3_adapted = @space.adapt_contrast(p3_vivid_fg, p3_dark_bg)
+    assert_true(@space.meets_contrast(p3_adapted, p3_dark_bg))
+    // Must retain wide-gamut P3 chroma (outside sRGB linear [0, 1]^3) rather than clipping to sRGB8
+    let p3_lin = @space.convert[@model.DisplayP3, @model.LinearRgb, @model.Straight](
+      p3_adapted,
+    )
+    let (lr, lg, lb) = p3_lin.channels()
+    assert_false(@color.is_in_srgb_gamut(lr, lg, lb))
+  }
+
+  // HDR ACES filmic tone-mapping ambient context via `given`
+  {
+    given ctx : @space.ViewingContext = @space.ViewingContext::hdr_filmic(
+      exposure=1.5,
+    )
+    let hdr_sun : @model.TypedColor[@model.LinearRgb, @model.Straight] = @space.linear_rgb(
+      4.0,
+      2.0,
+      0.5,
+    )
+    let (rendered, lum) = check_ambient_hdr(hdr_sun)
+    assert_true(rendered.r > rendered.g && rendered.g > rendered.b)
+    assert_true(lum > 0.5 && lum <= 1.0)
+  }
+}

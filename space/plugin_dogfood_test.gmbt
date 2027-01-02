@@ -1,0 +1,86 @@
+///|
+test "color/plugin: compile-time @color.hex$| and @color.css$| literals in color/space" {
+  let orange : @color.Color = @color.hex$|#ff8800
+  assert_eq(orange, @color.Color::rgb(255, 136, 0))
+
+  let translucent : @color.Color = @color.hex$|#1e1e2eea
+  assert_eq(translucent, @color.Color::rgba(0x1E, 0x1E, 0x2E, 0xEA))
+
+  let short_hex : @color.Color = @color.hex$|#f80
+  assert_eq(short_hex, orange)
+
+  let teal : @color.Color = @color.css$|oklch(0.7 0.15 180)
+  let runtime_teal = @color.Color::parse_css("oklch(0.7 0.15 180)").unwrap()
+  assert_true((teal.r.to_int() - runtime_teal.r.to_int()).abs() <= 1)
+  assert_true((teal.g.to_int() - runtime_teal.g.to_int()).abs() <= 1)
+  assert_true((teal.b.to_int() - runtime_teal.b.to_int()).abs() <= 1)
+  assert_eq(teal.a, b'\xFF')
+
+  let purple : @color.Color = @color.css$|rebeccapurple
+  assert_eq(purple, @color.Color::from_hex_rgb(0x663399U))
+
+  let modern_rgb : @color.Color = @color.css$|rgb(100% 50% 0% / 50%)
+  assert_eq(modern_rgb, @color.Color::rgba(255, 128, 0, 128))
+
+  // Wide-gamut Display P3 and Rec. 2020 match runtime Color::parse_css OKLCH gamut mapping
+  let p3_red : @color.Color = @color.css$|color(display-p3 1 0 0)
+  let runtime_p3_red = @color.Color::parse_css(
+    "color(display-p3 1 0 0)",
+  ).unwrap()
+  assert_true((p3_red.r.to_int() - runtime_p3_red.r.to_int()).abs() <= 2)
+  assert_true((p3_red.g.to_int() - runtime_p3_red.g.to_int()).abs() <= 2)
+  assert_true((p3_red.b.to_int() - runtime_p3_red.b.to_int()).abs() <= 2)
+
+  let rec2020_c : @color.Color = @color.css$|color(rec2020 0.8 0.2 0.1)
+  let runtime_rec2020 = @color.Color::parse_css(
+    "color(rec2020 0.8 0.2 0.1)",
+  ).unwrap()
+  assert_true((rec2020_c.r.to_int() - runtime_rec2020.r.to_int()).abs() <= 2)
+  assert_true((rec2020_c.g.to_int() - runtime_rec2020.g.to_int()).abs() <= 2)
+  assert_true((rec2020_c.b.to_int() - runtime_rec2020.b.to_int()).abs() <= 2)
+
+  // Large angles execute in O(1) inside graft/vm without spinning
+  let huge_hsl : @color.Color = @color.css$|hsl(1e12 50% 50%)
+  let huge_oklch : @color.Color = @color.css$|oklch(0.5 0.1 1e9deg)
+  assert_eq(huge_hsl.a, b'\xFF')
+  assert_eq(huge_oklch.a, b'\xFF')
+
+  // Lift compile-time validated colors straight into TypedColor pipelines
+  let orange_lch : @model.TypedColor[@model.Oklch, @model.Straight] = @space.from_srgb8[@model.Oklch](
+    orange,
+  )
+  let teal_lch : @model.TypedColor[@model.Oklch, @model.Straight] = @space.from_srgb8[@model.Oklch](
+    teal,
+  )
+  let blended = @space.mix_oklch(
+    orange_lch,
+    teal_lch,
+    0.5,
+    hue=@color.HueInterpolation::Shorter,
+  )
+  assert_eq(@space.to_srgb8(blended).a, b'\xFF')
+
+  // Expression macro forms: @color.hex!, @color.rgb!, @color.css!, @color.srgb!
+  let expr_hex : @color.Color = @color.hex!("#ff6600")
+  let expr_rgb : @color.Color = @color.rgb!(255, 102, 0)
+  let expr_rgba : @color.Color = @color.rgb!(30, 30, 46, 234)
+  let expr_css : @color.Color = @color.css!("rebeccapurple")
+  assert_eq(expr_hex, expr_rgb)
+  assert_eq(expr_rgba, translucent)
+  assert_eq(expr_css, purple)
+
+  // Compile-time zero-allocation TypedColor[Srgb, Straight] via @color.srgb!
+  // (requires only @space, no @model alias needed)
+  let typed_orange = @color.srgb!("#ff6600")
+  let typed_blue = @color.srgb!("#3b82f6")
+  let typed_mid = @space.blend_checked[@model.Srgb, @model.Srgb, @model.Straight](
+    typed_orange,
+    typed_blue,
+    0.5,
+  )
+  assert_eq(
+    @space.to_srgb8[@model.Srgb, @model.Straight](typed_orange),
+    expr_hex,
+  )
+  assert_eq(@space.to_srgb8[@model.Srgb, @model.Straight](typed_mid).a, b'\xFF')
+}

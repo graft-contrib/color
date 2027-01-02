@@ -1,0 +1,133 @@
+// Generated file, DON'T EDIT IT
+package "graft-contrib/color/space"
+
+import {
+  "graft-contrib/color",
+  "graft-contrib/color/space/model",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub const D50_X : Double = 0.96422
+
+pub const D50_Y : Double = 1.00000
+
+pub const D50_Z : Double = 0.82521
+
+pub const D65_X : Double = 0.95047
+
+pub const D65_Y : Double = 1.00000
+
+pub const D65_Z : Double = 1.08883
+
+pub const WCAG_AAA_CONTRAST : Double = 7.0
+
+pub const WCAG_AA_CONTRAST : Double = 4.5
+
+pub const WCAG_AA_LARGE_CONTRAST : Double = 3.0
+
+pub fn[S : @model.SpaceCodec] adapt_contrast(@model.TypedColor[S, @model.Straight], @model.TypedColor[S, @model.Straight], ViewingContext) -> @model.TypedColor[S, @model.Straight]
+
+pub fn[S : @model.SpaceCodec, A : @model.AlphaCodec] ambient_luminance(@model.TypedColor[S, A], ViewingContext) -> Double
+
+pub fn apply_transfer(Double, TransferCurve) -> Double
+
+pub fn blend_over(@model.TypedColor[@model.LinearRgb, @model.Premul], @model.TypedColor[@model.LinearRgb, @model.Premul]) -> @model.TypedColor[@model.LinearRgb, @model.Premul]
+
+pub fn clamp01(Double) -> Double
+
+pub fn display_p3(Double, Double, Double, a? : Double) -> @model.TypedColor[@model.DisplayP3, @model.Straight]
+
+pub fn hsl(Double, Double, Double, a? : Double) -> @model.TypedColor[@model.Hsl, @model.Straight]
+
+pub fn lab(Double, Double, Double, a? : Double) -> @model.TypedColor[@model.Lab, @model.Straight]
+
+pub fn linear_rgb(Double, Double, Double, a? : Double) -> @model.TypedColor[@model.LinearRgb, @model.Straight]
+
+pub fn linear_srgb(Double, Double, Double, a? : Double) -> @model.TypedColor[@model.LinearRgb, @model.Straight]
+
+pub fn[S1 : @model.SpaceCodec, A1 : @model.AlphaCodec, S2 : @model.SpaceCodec, A2 : @model.AlphaCodec] meets_contrast(@model.TypedColor[S1, A1], @model.TypedColor[S2, A2], ViewingContext) -> Bool
+
+pub fn oklab(Double, Double, Double, a? : Double) -> @model.TypedColor[@model.Oklab, @model.Straight]
+
+pub fn oklch(Double, Double, Double, a? : Double) -> @model.TypedColor[@model.Oklch, @model.Straight]
+
+pub fn[S : @model.SpaceCodec, A : @model.AlphaCodec] render_display(@model.TypedColor[S, A], ViewingContext) -> @color.Color
+
+pub fn report_meets_wcag(Array[(String, Double)], ViewingContext) -> Bool
+
+pub fn srgb(Double, Double, Double, a? : Double) -> @model.TypedColor[@model.Srgb, @model.Straight]
+
+pub fn tone_map(@model.TypedColor[@model.LinearRgb, @model.Straight], ViewingContext) -> @model.TypedColor[@model.LinearRgb, @model.Straight]
+
+pub fn xyz(Double, Double, Double, a? : Double) -> @model.TypedColor[@model.Xyz, @model.Straight]
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) enum ToneMapper {
+  Clamp
+  Reinhard
+  AcesFilmic
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum TransferCurve {
+  Srgb
+  PureGamma(Double)
+  Linear
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct ViewingContext {
+  whitepoint : Whitepoint
+  transfer : TransferCurve
+  tone_mapper : ToneMapper
+  min_contrast : Double
+  exposure : Double
+}
+pub fn ViewingContext::d50_print() -> Self
+pub fn ViewingContext::hdr_filmic(exposure? : Double) -> Self
+pub fn ViewingContext::srgb_aa() -> Self
+pub fn ViewingContext::srgb_aaa() -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum Whitepoint {
+  D65
+  D50
+  Custom(Double, Double, Double)
+}
+
+// Type aliases
+pub using @model {type DisplayP3}
+
+pub using @model {type DisplayP3Gamut}
+
+pub using @model {type Hsl}
+
+pub using @model {type Lab}
+
+pub using @model {type LinearRgb}
+
+pub using @model {type LinearRgb as LinearSrgb}
+
+pub using @model {type Oklab}
+
+pub using @model {type Oklch}
+
+pub using @model {type Premul}
+
+pub using @model {type Srgb}
+
+pub using @model {type SrgbGamut}
+
+pub using @model {type Straight}
+
+pub using @model {type TypedColor}
+
+pub using @model {type UnboundedGamut}
+
+pub using @model {type Xyz}
+
+// Traits

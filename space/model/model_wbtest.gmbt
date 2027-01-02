@@ -1,0 +1,119 @@
+///|
+test "color/space/model wbtest: #graft.monomorph zero-dict ColorSpace with distinct associated Channels & Gamut" {
+  assert_eq(describe_space(Srgb::{ }), "srgb (nonlinear)")
+  assert_eq(describe_space(LinearRgb::{ }), "linear-rgb (linear)")
+  assert_eq(describe_space(Oklab::{ }), "oklab (nonlinear)")
+  assert_eq(describe_space(Oklch::{ }), "oklch (nonlinear)")
+  assert_eq(describe_space(Hsl::{ }), "hsl (nonlinear)")
+  assert_eq(describe_space(Lab::{ }), "lab (nonlinear)")
+  assert_eq(describe_space(DisplayP3::{ }), "display-p3 (nonlinear)")
+  assert_eq(describe_space(Xyz::{ }), "xyz-d65 (linear)")
+
+  // Gamut trait contracts & associated type `S::Gamut` projection
+  let g_srgb : SrgbGamut = space_gamut(Srgb::{ })
+  let g_p3 : DisplayP3Gamut = space_gamut(DisplayP3::{ })
+  let g_lch : UnboundedGamut = space_gamut(Oklch::{ })
+  assert_eq(Gamut::gamut_name(g_srgb), "srgb")
+  assert_true(Gamut::is_bounded(g_srgb))
+  assert_eq(Gamut::gamut_name(g_p3), "display-p3")
+  assert_true(Gamut::is_bounded(g_p3))
+  assert_eq(Gamut::gamut_name(g_lch), "unbounded")
+  assert_false(Gamut::is_bounded(g_lch))
+
+  // Distinct associated channel structs: RgbChannels, OklabChannels, OklchChannels, XyzChannels
+  let rgb_in : RgbChannels = { r: 0.5, g: 0.25, b: 0.75, }
+  let (lr, lg, lb) = channels_to_linear(Srgb::{ }, rgb_in)
+  let rgb_back : RgbChannels = channels_from_linear(Srgb::{ }, lr, lg, lb)
+  assert_true((rgb_back.r - 0.5).abs() < 1.0e-9)
+  assert_true((rgb_back.g - 0.25).abs() < 1.0e-9)
+  assert_true((rgb_back.b - 0.75).abs() < 1.0e-9)
+
+  // OklchChannels roundtrip via zero-dict associated-type ColorSpace
+  let lch_ch : OklchChannels = channels_from_linear(Oklch::{ }, lr, lg, lb)
+  let (lr_lch, lg_lch, lb_lch) = channels_to_linear(Oklch::{ }, lch_ch)
+  assert_true((lr_lch - lr).abs() < 1.0e-6)
+  assert_true((lg_lch - lg).abs() < 1.0e-6)
+  assert_true((lb_lch - lb).abs() < 1.0e-6)
+
+  // OklabChannels roundtrip via zero-dict associated-type ColorSpace
+  let lab_ch : OklabChannels = channels_from_linear(Oklab::{ }, lr, lg, lb)
+  let (lr_lab, lg_lab, lb_lab) = channels_to_linear(Oklab::{ }, lab_ch)
+  assert_true((lr_lab - lr).abs() < 1.0e-6)
+  assert_true((lg_lab - lg).abs() < 1.0e-6)
+  assert_true((lb_lab - lb).abs() < 1.0e-6)
+
+  // XyzChannels roundtrip via zero-dict associated-type ColorSpace
+  let xyz_ch : XyzChannels = channels_from_linear(Xyz::{ }, lr, lg, lb)
+  let (lr_xyz, lg_xyz, lb_xyz) = channels_to_linear(Xyz::{ }, xyz_ch)
+  assert_true((lr_xyz - lr).abs() < 1.0e-6)
+  assert_true((lg_xyz - lg).abs() < 1.0e-6)
+  assert_true((lb_xyz - lb).abs() < 1.0e-6)
+
+  // DisplayP3 RgbChannels roundtrip
+  let p3_ch : RgbChannels = channels_from_linear(DisplayP3::{ }, lr, lg, lb)
+  let (lr2, lg2, lb2) = channels_to_linear(DisplayP3::{ }, p3_ch)
+  assert_true((lr2 - lr).abs() < 1.0e-6)
+  assert_true((lg2 - lg).abs() < 1.0e-6)
+  assert_true((lb2 - lb).abs() < 1.0e-6)
+
+  // HslChannels roundtrip via zero-dict associated-type ColorSpace
+  let hsl_ch : HslChannels = channels_from_linear(Hsl::{ }, lr, lg, lb)
+  let (lr_hsl, lg_hsl, lb_hsl) = channels_to_linear(Hsl::{ }, hsl_ch)
+  assert_true((lr_hsl - lr).abs() < 1.0e-6)
+  assert_true((lg_hsl - lg).abs() < 1.0e-6)
+  assert_true((lb_hsl - lb).abs() < 1.0e-6)
+
+  // CIE LabChannels roundtrip via zero-dict associated-type ColorSpace
+  let cie_ch : LabChannels = channels_from_linear(Lab::{ }, lr, lg, lb)
+  let (lr_cie, lg_cie, lb_cie) = channels_to_linear(Lab::{ }, cie_ch)
+  assert_true((lr_cie - lr).abs() < 1.0e-6)
+  assert_true((lg_cie - lg).abs() < 1.0e-6)
+  assert_true((lb_cie - lb).abs() < 1.0e-6)
+}
+
+///|
+test "color/space/model wbtest: Hsl & Oklch Premul channel-aware SpaceCodec & SwatchColor" {
+  // Hsl stores (h, s, l): hue c0 stays invariant while s & l scale by alpha.
+  let cyan_hsl_pm : TypedColor[Hsl, Premul] = TypedColor::from_channels(
+    180.0,
+    0.5,
+    0.25,
+    0.5,
+  )
+  let cyan_srgb8 = SwatchColor::swatch_srgb8(cyan_hsl_pm)
+  // Pure cyan (0, 255, 255) at alpha ~128 (not red 255,0,0)
+  assert_eq(cyan_srgb8.r, b'\x00')
+  assert_eq(cyan_srgb8.g, b'\xFF')
+  assert_eq(cyan_srgb8.b, b'\xFF')
+  assert_true((cyan_srgb8.a.to_int() - 128).abs() <= 1)
+
+  // Round-trip back from sRGB8 swatch into TypedColor[Hsl, Premul]
+  let cyan_back : TypedColor[Hsl, Premul] = SwatchColor::from_swatch_srgb8(
+    cyan_srgb8,
+  )
+  let (bh, bs, bl) = cyan_back.channels()
+  assert_true((bh - 180.0).abs() < 1.0e-6)
+  assert_true((bs - cyan_back.alpha()).abs() < 1.0e-3)
+  assert_true((bl - 0.5 * cyan_back.alpha()).abs() < 1.0e-3)
+
+  // Oklch stores (l, c, h): hue c2 stays invariant while l & c scale by alpha.
+  let lch_pm : TypedColor[Oklch, Premul] = SwatchColor::from_swatch_srgb8(
+    @color.Color::rgba(0, 255, 255, 128),
+  )
+  let (_, _, lch_h) = lch_pm.channels()
+  assert_true(lch_h > 180.0 && lch_h < 210.0)
+  let lch_srgb8 = SwatchColor::swatch_srgb8(lch_pm)
+  assert_true((lch_srgb8.r.to_int()).abs() <= 2)
+  assert_true((lch_srgb8.g.to_int() - 255).abs() <= 2)
+  assert_true((lch_srgb8.b.to_int() - 255).abs() <= 2)
+  assert_true((lch_srgb8.a.to_int() - 128).abs() <= 1)
+
+  // Zero-alpha Premul unpremul is NaN-free
+  let zero_hsl : TypedColor[Hsl, Premul] = TypedColor::from_channels(
+    180.0,
+    0.0,
+    0.0,
+    0.0,
+  )
+  assert_eq(SwatchColor::swatch_srgb8(zero_hsl).a, b'\x00')
+}

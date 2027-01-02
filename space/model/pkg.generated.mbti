@@ -1,0 +1,218 @@
+// Generated file, DON'T EDIT IT
+package "graft-contrib/color/space/model"
+
+import {
+  "graft-contrib/color",
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn hsl_to_linear_triple(Double, Double, Double) -> (Double, Double, Double)
+
+pub fn hsl_to_srgb_triple(Double, Double, Double) -> (Double, Double, Double)
+
+pub fn lab_to_linear_triple(Double, Double, Double) -> (Double, Double, Double)
+
+pub fn lab_to_xyz_triple(Double, Double, Double) -> (Double, Double, Double)
+
+pub fn linear_p3_to_xyz(Double, Double, Double) -> (Double, Double, Double)
+
+pub fn linear_srgb_to_xyz(Double, Double, Double) -> (Double, Double, Double)
+
+pub fn linear_to_hsl_triple(Double, Double, Double) -> (Double, Double, Double)
+
+pub fn linear_to_lab_triple(Double, Double, Double) -> (Double, Double, Double)
+
+pub fn linear_to_oklch_triple(Double, Double, Double) -> (Double, Double, Double)
+
+pub fn linear_to_p3_triple(Double, Double, Double) -> (Double, Double, Double)
+
+pub fn linear_to_srgb_triple(Double, Double, Double) -> (Double, Double, Double)
+
+pub fn norm_hue(Double) -> Double
+
+pub fn oklab_to_oklch_triple(Double, Double, Double) -> (Double, Double, Double)
+
+pub fn oklch_to_linear_triple(Double, Double, Double) -> (Double, Double, Double)
+
+pub fn oklch_to_oklab_triple(Double, Double, Double) -> (Double, Double, Double)
+
+pub fn p3_to_linear_triple(Double, Double, Double) -> (Double, Double, Double)
+
+pub fn srgb_decode_unclamped(Double) -> Double
+
+pub fn srgb_encode_unclamped(Double) -> Double
+
+pub fn srgb_to_hsl_triple(Double, Double, Double) -> (Double, Double, Double)
+
+pub fn srgb_to_linear_triple(Double, Double, Double) -> (Double, Double, Double)
+
+pub fn xyz_to_lab_triple(Double, Double, Double) -> (Double, Double, Double)
+
+pub fn xyz_to_linear_p3(Double, Double, Double) -> (Double, Double, Double)
+
+pub fn xyz_to_linear_srgb(Double, Double, Double) -> (Double, Double, Double)
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct DisplayP3 {
+}
+pub impl SpaceCodec for DisplayP3
+
+#derive(Eq, @debug.Debug)
+pub(all) struct DisplayP3Gamut {
+}
+pub impl Gamut for DisplayP3Gamut
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Hsl {
+}
+pub impl SpaceCodec for Hsl
+
+#derive(Eq, @debug.Debug)
+pub(all) struct HslChannels {
+  h : Double
+  s : Double
+  l : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Lab {
+}
+pub impl SpaceCodec for Lab
+
+#derive(Eq, @debug.Debug)
+pub(all) struct LabChannels {
+  l : Double
+  a_ch : Double
+  b_ch : Double
+}
+
+#alias(LinearSrgb)
+#derive(Eq, @debug.Debug)
+pub(all) struct LinearRgb {
+}
+pub impl SpaceCodec for LinearRgb
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Oklab {
+}
+pub impl SpaceCodec for Oklab
+
+#derive(Eq, @debug.Debug)
+pub(all) struct OklabChannels {
+  l : Double
+  a_ch : Double
+  b_ch : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Oklch {
+}
+pub impl SpaceCodec for Oklch
+
+#derive(Eq, @debug.Debug)
+pub(all) struct OklchChannels {
+  l : Double
+  c : Double
+  h : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Premul {
+}
+pub impl AlphaCodec for Premul
+pub impl AlphaState for Premul
+
+#derive(Eq, @debug.Debug)
+pub(all) struct RgbChannels {
+  r : Double
+  g : Double
+  b : Double
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Srgb {
+}
+pub impl SpaceCodec for Srgb
+
+#derive(Eq, @debug.Debug)
+pub(all) struct SrgbGamut {
+}
+pub impl Gamut for SrgbGamut
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Straight {
+}
+pub impl AlphaCodec for Straight
+pub impl AlphaState for Straight
+
+#derive(Eq, @debug.Debug)
+pub struct TypedColor[Space, Alpha] {
+  c0 : Double
+  c1 : Double
+  c2 : Double
+  a : Double
+  // private fields
+}
+pub fn[S, A] TypedColor::alpha(Self[S, A]) -> Double
+pub fn[S, A] TypedColor::channels(Self[S, A]) -> (Double, Double, Double)
+pub fn[S, A] TypedColor::from_channels(Double, Double, Double, Double) -> Self[S, A]
+pub impl[S : SpaceCodec, A : AlphaCodec] SwatchColor for TypedColor[S, A]
+
+#derive(Eq, @debug.Debug)
+pub(all) struct UnboundedGamut {
+}
+pub impl Gamut for UnboundedGamut
+
+#derive(Eq, @debug.Debug)
+pub(all) struct Xyz {
+}
+pub impl SpaceCodec for Xyz
+
+#derive(Eq, @debug.Debug)
+pub(all) struct XyzChannels {
+  x : Double
+  y : Double
+  z : Double
+}
+
+// Type aliases
+
+// Traits
+pub(open) trait AlphaCodec {
+  fn is_premul_alpha() -> Bool
+}
+
+pub(open) trait AlphaState {
+  fn is_premultiplied(Self) -> Bool
+  fn alpha_state_name(Self) -> String
+}
+
+pub(open) trait ChannelValue {
+  fn to_channel_f64(Self) -> Double
+  fn from_channel_f64(Double) -> Self
+}
+pub impl ChannelValue for Byte
+pub impl ChannelValue for Float
+pub impl ChannelValue for Double
+
+pub(open) trait Gamut {
+  fn gamut_name(Self) -> String
+  fn is_bounded(Self) -> Bool
+}
+
+pub(open) trait SpaceCodec {
+  fn decode_linear_rgb(Double, Double, Double) -> (Double, Double, Double)
+  fn encode_linear_rgb(Double, Double, Double) -> (Double, Double, Double)
+  fn premul_channels(Double, Double, Double, Double) -> (Double, Double, Double)
+  fn unpremul_channels(Double, Double, Double, Double) -> (Double, Double, Double)
+}
+
+pub(open) trait SwatchColor {
+  fn swatch_srgb8(Self) -> @color.Color
+  fn from_swatch_srgb8(@color.Color) -> Self
+}
+pub impl SwatchColor for @color.Color

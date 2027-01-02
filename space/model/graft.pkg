@@ -1,0 +1,6 @@
+// Public API exposes Graft trait associated types (`ColorSpace::Channels`, `ColorSpace::Gamut`).
+mbt_compat = "off"
+
+uses {
+  "../../internal/macros" @color_gen,
+}

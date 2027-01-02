@@ -1,0 +1,902 @@
+// Compile-time validated CSS Color 4 3x3 XYZ / Display P3 / Rec. 2020 matrices.
+const SpaceMats = @color_gen.mat3_transform! {
+  @css_color4;
+}
+
+///|
+/// Hue interpolation direction for polar color spaces (OKLCH).
+#derive(Debug, Eq)
+pub(all) enum HueInterpolation {
+  Shorter
+  Longer
+  Increasing
+  Decreasing
+}
+
+///|
+/// Premultiplied or straight linear-light RGBA color with Double precision.
+#derive(Debug, Eq)
+pub(all) struct LinearRgba {
+  r : Double
+  g : Double
+  b : Double
+  a : Double
+}
+
+///|
+fn fmod_pos(x : Double, m : Double) -> Double {
+  if x.is_nan() || x.is_inf() || !(m > 0.0) {
+    return 0.0
+  }
+  let r = x - (x / m).floor() * m
+  if r < 0.0 || r >= m { 0.0 } else { r }
+}
+
+///|
+fn normalize_hue(h_deg : Double) -> Double {
+  fmod_pos(h_deg, 360.0)
+}
+
+///|
+/// Returns `true` when linear-light `(r, g, b)` fits inside the sRGB gamut `[0, 1]^3`.
+pub fn is_in_srgb_gamut(lr : Double, lg : Double, lb : Double) -> Bool {
+  lr >= -0.00001 &&
+  lr <= 1.00001 &&
+  lg >= -0.00001 &&
+  lg <= 1.00001 &&
+  lb >= -0.00001 &&
+  lb <= 1.00001
+}
+
+///|
+/// Converts this color to straight linear-light RGBA (`[0.0, 1.0]`).
+pub fn Color::to_linear_rgba(self : Color) -> LinearRgba {
+  {
+    r: srgb_to_linear(self.r.to_double() / BYTE_MAX_F),
+    g: srgb_to_linear(self.g.to_double() / BYTE_MAX_F),
+    b: srgb_to_linear(self.b.to_double() / BYTE_MAX_F),
+    a: self.a.to_double() / BYTE_MAX_F,
+  }
+}
+
+///|
+/// Constructs an 8-bit sRGB color from straight linear-light RGBA (`[0.0, 1.0]`).
+pub fn Color::from_linear_rgba(c : LinearRgba) -> Color {
+  {
+    r: c.r |> linear_to_srgb |> unit_to_byte,
+    g: c.g |> linear_to_srgb |> unit_to_byte,
+    b: c.b |> linear_to_srgb |> unit_to_byte,
+    a: unit_to_byte(c.a),
+  }
+}
+
+///|
+fn hue_chroma_rgb1(h_deg : Double, c : Double) -> (Double, Double, Double) {
+  let hp = normalize_hue(h_deg) / 60.0
+  let x = c * (1.0 - (fmod_pos(hp, 2.0) - 1.0).abs())
+  if hp < 1.0 {
+    (c, x, 0.0)
+  } else if hp < 2.0 {
+    (x, c, 0.0)
+  } else if hp < 3.0 {
+    (0.0, c, x)
+  } else if hp < 4.0 {
+    (0.0, x, c)
+  } else if hp < 5.0 { (x, 0.0, c) } else { (c, 0.0, x) }
+}
+
+///|
+/// Constructs a color from HSL (`h_deg` degrees, `s` in `[0, 1]`, `l` in `[0, 1]`).
+pub fn Color::from_hsl(
+  h_deg : Double,
+  s : Double,
+  l : Double,
+  a~ : Double = 1.0,
+) -> Color {
+  let sc = clamp01(s)
+  let lc = clamp01(l)
+  let c = (1.0 - (2.0 * lc - 1.0).abs()) * sc
+  let (r1, g1, b1) = hue_chroma_rgb1(h_deg, c)
+  let m = lc - c / 2.0
+  {
+    r: unit_to_byte(r1 + m),
+    g: unit_to_byte(g1 + m),
+    b: unit_to_byte(b1 + m),
+    a: unit_to_byte(a),
+  }
+}
+
+///|
+/// Converts this color to HSL `(h_deg, s, l)` with `h_deg` in `[0, 360)`.
+pub fn Color::to_hsl(self : Color) -> (Double, Double, Double) {
+  let r = self.r.to_double() / BYTE_MAX_F
+  let g = self.g.to_double() / BYTE_MAX_F
+  let b = self.b.to_double() / BYTE_MAX_F
+  let max_c = if r >= g && r >= b { r } else if g >= b { g } else { b }
+  let min_c = if r <= g && r <= b { r } else if g <= b { g } else { b }
+  let d = max_c - min_c
+  let l = (max_c + min_c) / 2.0
+  if d <= 0.0 {
+    return (0.0, 0.0, l)
+  }
+  let s = d / (1.0 - (2.0 * l - 1.0).abs())
+  let h = if max_c == r {
+    60.0 * ((g - b) / d)
+  } else if max_c == g {
+    60.0 * ((b - r) / d + 2.0)
+  } else {
+    60.0 * ((r - g) / d + 4.0)
+  }
+  (normalize_hue(h), clamp01(s), clamp01(l))
+}
+
+///|
+/// Constructs a color from HSV (`h_deg` degrees, `s` in `[0, 1]`, `v` in `[0, 1]`).
+pub fn Color::from_hsv(
+  h_deg : Double,
+  s : Double,
+  v : Double,
+  a~ : Double = 1.0,
+) -> Color {
+  let sc = clamp01(s)
+  let vc = clamp01(v)
+  let c = vc * sc
+  let (r1, g1, b1) = hue_chroma_rgb1(h_deg, c)
+  let m = vc - c
+  {
+    r: unit_to_byte(r1 + m),
+    g: unit_to_byte(g1 + m),
+    b: unit_to_byte(b1 + m),
+    a: unit_to_byte(a),
+  }
+}
+
+///|
+/// Converts this color to HSV `(h_deg, s, v)` with `h_deg` in `[0, 360)`.
+pub fn Color::to_hsv(self : Color) -> (Double, Double, Double) {
+  let r = self.r.to_double() / BYTE_MAX_F
+  let g = self.g.to_double() / BYTE_MAX_F
+  let b = self.b.to_double() / BYTE_MAX_F
+  let max_c = if r >= g && r >= b { r } else if g >= b { g } else { b }
+  let min_c = if r <= g && r <= b { r } else if g <= b { g } else { b }
+  let d = max_c - min_c
+  let v = max_c
+  if d <= 0.0 {
+    return (0.0, 0.0, v)
+  }
+  let s = if max_c <= 0.0 { 0.0 } else { d / max_c }
+  let h = if max_c == r {
+    60.0 * ((g - b) / d)
+  } else if max_c == g {
+    60.0 * ((b - r) / d + 2.0)
+  } else {
+    60.0 * ((r - g) / d + 4.0)
+  }
+  (normalize_hue(h), clamp01(s), clamp01(v))
+}
+
+///|
+/// Converts this color to CIE 1931 XYZ (D65 illuminant, `[0, ~1]`).
+pub fn Color::to_xyz(self : Color) -> (Double, Double, Double) {
+  let r = srgb_to_linear(self.r.to_double() / BYTE_MAX_F)
+  let g = srgb_to_linear(self.g.to_double() / BYTE_MAX_F)
+  let b = srgb_to_linear(self.b.to_double() / BYTE_MAX_F)
+  srgb_to_xyz_mat(r, g, b)
+}
+
+///|
+/// Constructs a color from CIE 1931 XYZ (D65 illuminant).
+pub fn Color::from_xyz(
+  x : Double,
+  y : Double,
+  z : Double,
+  a~ : Double = 1.0,
+) -> Color {
+  let (lr, lg, lb) = xyz_to_srgb_mat(x, y, z)
+  {
+    r: lr |> linear_to_srgb |> unit_to_byte,
+    g: lg |> linear_to_srgb |> unit_to_byte,
+    b: lb |> linear_to_srgb |> unit_to_byte,
+    a: unit_to_byte(a),
+  }
+}
+
+///|
+const D65_X : Double = 0.95047
+
+///|
+const D65_Y : Double = 1.00000
+
+///|
+const D65_Z : Double = 1.08883
+
+///|
+const LAB_EPS : Double = 216.0 / 24389.0
+
+///|
+const LAB_KAPPA : Double = 24389.0 / 27.0
+
+///|
+fn lab_f(t : Double) -> Double {
+  if t > LAB_EPS { @math.cbrt(t) } else { (LAB_KAPPA * t + 16.0) / 116.0 }
+}
+
+///|
+fn lab_f_inv(t : Double) -> Double {
+  let t3 = t * t * t
+  if t3 > LAB_EPS { t3 } else { (116.0 * t - 16.0) / LAB_KAPPA }
+}
+
+///|
+priv struct IlluminantWhitepoint {
+  x : Double
+  y : Double
+  z : Double
+}
+
+///|
+fn d65_whitepoint() -> IlluminantWhitepoint {
+  { x: D65_X, y: D65_Y, z: D65_Z, }
+}
+
+///|
+fn lab_from_xyz_in(x : Double, y : Double, z : Double) using (
+  wp : IlluminantWhitepoint,
+) -> #(l : Double, a_ch : Double, b_ch : Double) {
+  let fx = lab_f(x / wp.x)
+  let fy = lab_f(y / wp.y)
+  let fz = lab_f(z / wp.z)
+  #(l = 116.0 * fy - 16.0, a_ch = 500.0 * (fx - fy), b_ch = 200.0 * (fy - fz))
+}
+
+///|
+fn xyz_from_lab_in(l : Double, a_ch : Double, b_ch : Double) using (
+  wp : IlluminantWhitepoint,
+) -> #(x : Double, y : Double, z : Double) {
+  let fy = (l + 16.0) / 116.0
+  let fx = a_ch / 500.0 + fy
+  let fz = fy - b_ch / 200.0
+  #(
+    x = lab_f_inv(fx) * wp.x,
+    y = lab_f_inv(fy) * wp.y,
+    z = lab_f_inv(fz) * wp.z,
+  )
+}
+
+///|
+/// Converts this color to CIE L*a*b* (D65 illuminant: `L` in `[0, 100]`).
+pub fn Color::to_cie_lab(self : Color) -> (Double, Double, Double) {
+  given wp : IlluminantWhitepoint = d65_whitepoint()
+  let (x, y, z) = self.to_xyz()
+  let lab = lab_from_xyz_in(x, y, z)
+  (lab.l, lab.a_ch, lab.b_ch)
+}
+
+///|
+/// Constructs a color from CIE L*a*b* (D65 illuminant).
+pub fn Color::from_cie_lab(
+  l : Double,
+  a_ch : Double,
+  b_ch : Double,
+  a~ : Double = 1.0,
+) -> Color {
+  given wp : IlluminantWhitepoint = d65_whitepoint()
+  let xyz = xyz_from_lab_in(l, a_ch, b_ch)
+  Color::from_xyz(xyz.x, xyz.y, xyz.z, a~)
+}
+
+///|
+/// Computes Euclidean perceptual distance in OKLab space.
+pub fn Color::delta_e_oklab(self : Color, other : Color) -> Double {
+  let (l1, a1, b1) = self.to_oklab()
+  let (l2, a2, b2) = other.to_oklab()
+  let dl = l1 - l2
+  let da = a1 - a2
+  let db = b1 - b2
+  (dl * dl + da * da + db * db).sqrt()
+}
+
+///|
+/// Computes the CIEDE2000 perceptual color difference (Sharma, Wu & Dalal 2005)
+/// directly on CIE L*a*b* coordinates.
+pub fn ciede2000(
+  l1 : Double,
+  a1 : Double,
+  b1 : Double,
+  l2 : Double,
+  a2 : Double,
+  b2 : Double,
+) -> Double {
+  let c1 = (a1 * a1 + b1 * b1).sqrt()
+  let c2 = (a2 * a2 + b2 * b2).sqrt()
+  let c_bar = (c1 + c2) / 2.0
+  let c_bar7 = @math.pow(c_bar, 7.0)
+  let pow25_7 = 6103515625.0 // 25^7
+  let g = 0.5 * (1.0 - (c_bar7 / (c_bar7 + pow25_7)).sqrt())
+  let a1p = (1.0 + g) * a1
+  let a2p = (1.0 + g) * a2
+  let c1p = (a1p * a1p + b1 * b1).sqrt()
+  let c2p = (a2p * a2p + b2 * b2).sqrt()
+  let deg2rad = @math.PI / 180.0
+  let rad2deg = 180.0 / @math.PI
+  let h_deg = (ap : Double, b : Double) => {
+    if ap == 0.0 && b == 0.0 {
+      0.0
+    } else {
+      let mut h = @math.atan2(b, ap) * rad2deg
+      if h < 0.0 {
+        h += 360.0
+      }
+      h
+    }
+  }
+  let h1p = h_deg(a1p, b1)
+  let h2p = h_deg(a2p, b2)
+  let dlp = l2 - l1
+  let dcp = c2p - c1p
+  let dhp_deg = if c1p * c2p == 0.0 {
+    0.0
+  } else if (h2p - h1p).abs() <= 180.0 {
+    h2p - h1p
+  } else if h2p - h1p > 180.0 { h2p - h1p - 360.0 } else { h2p - h1p + 360.0 }
+  let dhp = 2.0 * (c1p * c2p).sqrt() * @math.sin(dhp_deg * deg2rad / 2.0)
+  let lp_bar = (l1 + l2) / 2.0
+  let cp_bar = (c1p + c2p) / 2.0
+  let hp_bar = if c1p * c2p == 0.0 {
+    h1p + h2p
+  } else if (h1p - h2p).abs() <= 180.0 {
+    (h1p + h2p) / 2.0
+  } else if h1p + h2p < 360.0 {
+    (h1p + h2p + 360.0) / 2.0
+  } else {
+    (h1p + h2p - 360.0) / 2.0
+  }
+  let t = 1.0 - 0.17 * @math.cos((hp_bar - 30.0) * deg2rad) +
+    0.24 * @math.cos(2.0 * hp_bar * deg2rad) +
+    0.32 * @math.cos((3.0 * hp_bar + 6.0) * deg2rad) -
+    0.20 * @math.cos((4.0 * hp_bar - 63.0) * deg2rad)
+  let d_theta = 30.0 * @math.exp(-@math.pow((hp_bar - 275.0) / 25.0, 2.0))
+  let cp_bar7 = @math.pow(cp_bar, 7.0)
+  let r_c = 2.0 * (cp_bar7 / (cp_bar7 + pow25_7)).sqrt()
+  let lm50_sq = (lp_bar - 50.0) * (lp_bar - 50.0)
+  let s_l = 1.0 + 0.015 * lm50_sq / (20.0 + lm50_sq).sqrt()
+  let s_c = 1.0 + 0.045 * cp_bar
+  let s_h = 1.0 + 0.015 * cp_bar * t
+  let r_t = -@math.sin(2.0 * d_theta * deg2rad) * r_c
+  let dl = dlp / s_l
+  let dc = dcp / s_c
+  let dh = dhp / s_h
+  (dl * dl + dc * dc + dh * dh + r_t * dc * dh).sqrt()
+}
+
+///|
+/// Computes the CIEDE2000 perceptual color difference (Sharma et al. 2005).
+pub fn Color::delta_e_2000(self : Color, other : Color) -> Double {
+  let (l1, a1, b1) = self.to_cie_lab()
+  let (l2, a2, b2) = other.to_cie_lab()
+  ciede2000(l1, a1, b1, l2, a2, b2)
+}
+
+///|
+/// Constructs a color from CSS Color 4 HWB (`h_deg` degrees, `whiteness` & `blackness` in `[0, 1]`).
+pub fn Color::from_hwb(
+  h_deg : Double,
+  whiteness : Double,
+  blackness : Double,
+  a~ : Double = 1.0,
+) -> Color {
+  let w = clamp01(whiteness)
+  let b = clamp01(blackness)
+  if w + b >= 1.0 {
+    let gray = unit_to_byte(w / (w + b))
+    return { r: gray, g: gray, b: gray, a: unit_to_byte(a), }
+  }
+  let base = Color::from_hsl(h_deg, 1.0, 0.5, a~)
+  let scale = 1.0 - w - b
+  {
+    r: unit_to_byte(base.r.to_double() / BYTE_MAX_F * scale + w),
+    g: unit_to_byte(base.g.to_double() / BYTE_MAX_F * scale + w),
+    b: unit_to_byte(base.b.to_double() / BYTE_MAX_F * scale + w),
+    a: unit_to_byte(a),
+  }
+}
+
+///|
+/// Converts this color to CSS Color 4 HWB `(h_deg, whiteness, blackness)`.
+pub fn Color::to_hwb(self : Color) -> (Double, Double, Double) {
+  let (h, _, _) = self.to_hsl()
+  let r = self.r.to_double() / BYTE_MAX_F
+  let g = self.g.to_double() / BYTE_MAX_F
+  let b = self.b.to_double() / BYTE_MAX_F
+  let min_c = if r <= g && r <= b { r } else if g <= b { g } else { b }
+  let max_c = if r >= g && r >= b { r } else if g >= b { g } else { b }
+  (h, clamp01(min_c), clamp01(1.0 - max_c))
+}
+
+///|
+/// Constructs a color from CIE LCH (D65 illuminant: `l` in `[0, 100]`, `c >= 0`, `h_deg` degrees).
+pub fn Color::from_cie_lch(
+  l : Double,
+  c : Double,
+  h_deg : Double,
+  a~ : Double = 1.0,
+) -> Color {
+  let h_rad = h_deg * (@math.PI / 180.0)
+  let ch = if c > 0.0 { c } else { 0.0 }
+  Color::from_cie_lab(l, ch * @math.cos(h_rad), ch * @math.sin(h_rad), a~)
+}
+
+///|
+/// Converts this color to CIE LCH (D65 illuminant: `(L, C, h_deg)`).
+pub fn Color::to_cie_lch(self : Color) -> (Double, Double, Double) {
+  let (l, a, b) = self.to_cie_lab()
+  let c = (a * a + b * b).sqrt()
+  let h = normalize_hue(@math.atan2(b, a) * (180.0 / @math.PI))
+  (l, c, h)
+}
+
+///|
+fn xyz_to_srgb_gamut_mapped(
+  x : Double,
+  y : Double,
+  z : Double,
+  a~ : Double = 1.0,
+) -> Color {
+  let (lr, lg, lb) = xyz_to_srgb_mat(x, y, z)
+  if is_in_srgb_gamut(lr, lg, lb) {
+    return {
+      r: lr |> linear_to_srgb |> unit_to_byte,
+      g: lg |> linear_to_srgb |> unit_to_byte,
+      b: lb |> linear_to_srgb |> unit_to_byte,
+      a: unit_to_byte(a),
+    }
+  }
+  let (l, oa, ob) = linear_rgb_to_oklab(lr, lg, lb)
+  let c = (oa * oa + ob * ob).sqrt()
+  let h = normalize_hue(@math.atan2(ob, oa) * (180.0 / @math.PI))
+  Color::from_oklch_gamut_mapped(l, c, h, a~)
+}
+
+///|
+/// Constructs an sRGB color from Display P3 coordinates in `[0, 1]` using
+/// CSS Color 4 matrices and OKLCH gamut mapping when outside sRGB.
+pub fn Color::from_display_p3(
+  r : Double,
+  g : Double,
+  b : Double,
+  a~ : Double = 1.0,
+) -> Color {
+  let (x, y, z) = p3_to_xyz_mat(
+    srgb_to_linear(r),
+    srgb_to_linear(g),
+    srgb_to_linear(b),
+  )
+  xyz_to_srgb_gamut_mapped(x, y, z, a~)
+}
+
+///|
+/// Converts this sRGB color to gamma-encoded Display P3 `(r, g, b)` in `[0, 1]`.
+pub fn Color::to_display_p3(self : Color) -> (Double, Double, Double) {
+  let (x, y, z) = self.to_xyz()
+  let (lr, lg, lb) = xyz_to_p3_mat(x, y, z)
+  (linear_to_srgb(lr), linear_to_srgb(lg), linear_to_srgb(lb))
+}
+
+///|
+const REC2020_ALPHA : Double = 1.09929682680944
+
+///|
+const REC2020_BETA : Double = 0.018053968510807
+
+///|
+fn rec2020_to_linear(v : Double) -> Double {
+  let c = clamp01(v)
+  if c < REC2020_BETA * 4.5 {
+    c / 4.5
+  } else {
+    @math.pow((c + REC2020_ALPHA - 1.0) / REC2020_ALPHA, 1.0 / 0.45)
+  }
+}
+
+///|
+fn linear_to_rec2020(v : Double) -> Double {
+  let c = clamp01(v)
+  if c > REC2020_BETA {
+    REC2020_ALPHA * @math.pow(c, 0.45) - (REC2020_ALPHA - 1.0)
+  } else {
+    4.5 * c
+  }
+}
+
+///|
+/// Constructs an sRGB color from Rec. 2020 coordinates in `[0, 1]` using
+/// CSS Color 4 matrices and OKLCH gamut mapping when outside sRGB.
+pub fn Color::from_rec2020(
+  r : Double,
+  g : Double,
+  b : Double,
+  a~ : Double = 1.0,
+) -> Color {
+  let (x, y, z) = rec2020_to_xyz_mat(
+    rec2020_to_linear(r),
+    rec2020_to_linear(g),
+    rec2020_to_linear(b),
+  )
+  xyz_to_srgb_gamut_mapped(x, y, z, a~)
+}
+
+///|
+/// Converts this sRGB color to gamma-encoded Rec. 2020 `(r, g, b)` in `[0, 1]`.
+pub fn Color::to_rec2020(self : Color) -> (Double, Double, Double) {
+  let (x, y, z) = self.to_xyz()
+  let (lr, lg, lb) = xyz_to_rec2020_mat(x, y, z)
+  (linear_to_rec2020(lr), linear_to_rec2020(lg), linear_to_rec2020(lb))
+}
+
+///|
+fn apca_luminance(c : Color) -> Double {
+  let r = @math.pow(c.r.to_double() / BYTE_MAX_F, 2.4)
+  let g = @math.pow(c.g.to_double() / BYTE_MAX_F, 2.4)
+  let b = @math.pow(c.b.to_double() / BYTE_MAX_F, 2.4)
+  let y = 0.2126729 * r + 0.7151522 * g + 0.0721750 * b
+  if y < 0.022 { y + @math.pow(0.022 - y, 1.414) } else { y }
+}
+
+///|
+/// Computes APCA-W3 (0.0.98G-4g) perceptual lightness contrast `Lc`
+/// (`text` on `bg`, positive for dark-on-light, negative for light-on-dark).
+pub fn Color::apca_contrast(text : Color, bg : Color) -> Double {
+  let y_txt = apca_luminance(text)
+  let y_bg = apca_luminance(bg)
+  if (y_bg - y_txt).abs() < 0.0005 {
+    return 0.0
+  }
+  if y_bg > y_txt {
+    let sapc = (@math.pow(y_bg, 0.56) - @math.pow(y_txt, 0.57)) * 1.14
+    if sapc < 0.1 { 0.0 } else { (sapc - 0.027) * 100.0 }
+  } else {
+    let sapc = (@math.pow(y_bg, 0.65) - @math.pow(y_txt, 0.62)) * 1.14
+    if sapc > -0.1 { 0.0 } else { (sapc + 0.027) * 100.0 }
+  }
+}
+
+///|
+/// Constructs an sRGB color from OKLCH using CSS Color 4 binary-search chroma
+/// reduction gamut mapping (preserving lightness and hue as closely as possible).
+pub fn Color::from_oklch_gamut_mapped(
+  l : Double,
+  c : Double,
+  h_deg : Double,
+  a~ : Double = 1.0,
+) -> Color {
+  let lc = clamp01(l)
+  if lc <= 0.0 {
+    return Color::rgba(0, 0, 0, (clamp01(a) * BYTE_MAX_F + 0.5).to_int())
+  }
+  if lc >= 1.0 {
+    return Color::rgba(255, 255, 255, (clamp01(a) * BYTE_MAX_F + 0.5).to_int())
+  }
+  let target_c = if c > 0.0 { c } else { 0.0 }
+  let h_rad = h_deg * (@math.PI / 180.0)
+  let cos_h = @math.cos(h_rad)
+  let sin_h = @math.sin(h_rad)
+  let (lr0, lg0, lb0) = oklab_to_linear_rgb(
+    lc,
+    target_c * cos_h,
+    target_c * sin_h,
+  )
+  if is_in_srgb_gamut(lr0, lg0, lb0) {
+    return {
+      r: lr0 |> linear_to_srgb |> unit_to_byte,
+      g: lg0 |> linear_to_srgb |> unit_to_byte,
+      b: lb0 |> linear_to_srgb |> unit_to_byte,
+      a: unit_to_byte(a),
+    }
+  }
+  let mut lo = 0.0
+  let mut hi = target_c
+  let mut best_lr = lr0
+  let mut best_lg = lg0
+  let mut best_lb = lb0
+  for _ in 0..<18 {
+    let mid = (lo + hi) * 0.5
+    let (lr, lg, lb) = oklab_to_linear_rgb(lc, mid * cos_h, mid * sin_h)
+    if is_in_srgb_gamut(lr, lg, lb) {
+      lo = mid
+      best_lr = lr
+      best_lg = lg
+      best_lb = lb
+    } else {
+      hi = mid
+    }
+    if hi - lo < 0.0001 {
+      break
+    }
+  }
+  {
+    r: best_lr |> linear_to_srgb |> unit_to_byte,
+    g: best_lg |> linear_to_srgb |> unit_to_byte,
+    b: best_lb |> linear_to_srgb |> unit_to_byte,
+    a: unit_to_byte(a),
+  }
+}
+
+///|
+/// Interpolates two colors in polar OKLCH space with configurable hue direction
+/// and premultiplied alpha.
+pub fn Color::lerp_oklch(
+  self : Color,
+  other : Color,
+  t : Double,
+  hue~ : HueInterpolation = .Shorter,
+) -> Color {
+  let u = clamp01(t)
+  let a0 = self.a.to_double() / BYTE_MAX_F
+  let a1 = other.a.to_double() / BYTE_MAX_F
+  let a = a0 + (a1 - a0) * u
+  if a <= 0.0 {
+    return Color::transparent()
+  }
+  let (l0, c0, h0_raw) = self.to_oklch()
+  let (l1, c1, h1_raw) = other.to_oklch()
+  let l = (l0 * a0 + (l1 * a1 - l0 * a0) * u) / a
+  let c = (c0 * a0 + (c1 * a1 - c0 * a0) * u) / a
+  let h0 = normalize_hue(h0_raw)
+  let h1 = normalize_hue(h1_raw)
+  let h = if c0 < 0.0001 {
+    h1
+  } else if c1 < 0.0001 {
+    h0
+  } else {
+    let mut delta = h1 - h0
+    match hue {
+      Shorter =>
+        if delta > 180.0 {
+          delta -= 360.0
+        } else if delta < -180.0 {
+          delta += 360.0
+        }
+      Longer =>
+        if delta > 0.0 && delta < 180.0 {
+          delta -= 360.0
+        } else if delta > -180.0 && delta <= 0.0 {
+          delta += 360.0
+        }
+      Increasing => if delta < 0.0 { delta += 360.0 }
+      Decreasing => if delta > 0.0 { delta -= 360.0 }
+    }
+    normalize_hue(h0 + delta * u)
+  }
+  Color::from_oklch_gamut_mapped(l, c, h, a~)
+}
+
+///|
+/// Returns `true` if `fg` over `bg` meets WCAG 2.1 AA contrast (`4.5` normal, `3.0` large).
+pub fn Color::wcag_aa(
+  fg : Color,
+  bg : Color,
+  large_text~ : Bool = false,
+) -> Bool {
+  let req = if large_text { 3.0 } else { 4.5 }
+  fg.contrast_ratio(bg) >= req
+}
+
+///|
+/// Returns `true` if `fg` over `bg` meets WCAG 2.1 AAA contrast (`7.0` normal, `4.5` large).
+pub fn Color::wcag_aaa(
+  fg : Color,
+  bg : Color,
+  large_text~ : Bool = false,
+) -> Bool {
+  let req = if large_text { 4.5 } else { 7.0 }
+  fg.contrast_ratio(bg) >= req
+}
+
+///|
+/// Adjusts `self`'s OKLCH lightness away from `bg` via binary search until the
+/// WCAG contrast ratio reaches at least `min_ratio` (preserving hue and chroma).
+pub fn Color::ensure_contrast(
+  self : Color,
+  bg : Color,
+  min_ratio : Double,
+) -> Color {
+  if self.contrast_ratio(bg) >= min_ratio {
+    return self
+  }
+  let (l0, c0, h0) = self.to_oklch()
+  let a = self.a.to_double() / BYTE_MAX_F
+  let go_lighter = bg.relative_luminance() < 0.5
+  let mut lo = if go_lighter { l0 } else { 0.0 }
+  let mut hi = if go_lighter { 1.0 } else { l0 }
+  let extreme = Color::from_oklch_gamut_mapped(
+    if go_lighter { 1.0 } else { 0.0 },
+    c0,
+    h0,
+    a~,
+  )
+  // If the primary direction cannot reach min_ratio, try the opposite direction.
+  let (target_lighter, use_fallback) = if extreme.contrast_ratio(bg) >=
+    min_ratio {
+    (go_lighter, false)
+  } else {
+    let opp = Color::from_oklch_gamut_mapped(
+      if go_lighter { 0.0 } else { 1.0 },
+      c0,
+      h0,
+      a~,
+    )
+    if opp.contrast_ratio(bg) > extreme.contrast_ratio(bg) {
+      (!go_lighter, false)
+    } else {
+      (go_lighter, true)
+    }
+  }
+  if use_fallback {
+    return extreme
+  }
+  if target_lighter != go_lighter {
+    lo = if target_lighter { l0 } else { 0.0 }
+    hi = if target_lighter { 1.0 } else { l0 }
+  }
+  let mut best = Color::from_oklch_gamut_mapped(
+    if target_lighter { 1.0 } else { 0.0 },
+    c0,
+    h0,
+    a~,
+  )
+  for _ in 0..<16 {
+    let mid = (lo + hi) * 0.5
+    let cand = Color::from_oklch_gamut_mapped(mid, c0, h0, a~)
+    if cand.contrast_ratio(bg) >= min_ratio {
+      best = cand
+      if target_lighter { hi = mid } else { lo = mid }
+    } else if target_lighter { lo = mid } else { hi = mid }
+  }
+  best
+}
+
+///|
+#inline
+fn adjust_oklch(self : Color, dl : Double, dc : Double, dh : Double) -> Color {
+  let (l, c, h) = self.to_oklch()
+  let nc = c + dc
+  Color::from_oklch_gamut_mapped(
+    clamp01(l + dl),
+    if nc < 0.0 { 0.0 } else { nc },
+    normalize_hue(h + dh),
+    a=self.a.to_double() / BYTE_MAX_F,
+  )
+}
+
+///|
+/// Increases OKLCH lightness by `amount` (`[0, 1]`).
+pub fn Color::lighten(self : Color, amount : Double) -> Color {
+  adjust_oklch(self, amount, 0.0, 0.0)
+}
+
+///|
+/// Decreases OKLCH lightness by `amount` (`[0, 1]`).
+pub fn Color::darken(self : Color, amount : Double) -> Color {
+  adjust_oklch(self, -amount, 0.0, 0.0)
+}
+
+///|
+/// Increases OKLCH chroma by `amount`.
+pub fn Color::saturate(self : Color, amount : Double) -> Color {
+  adjust_oklch(self, 0.0, amount, 0.0)
+}
+
+///|
+/// Decreases OKLCH chroma by `amount`.
+pub fn Color::desaturate(self : Color, amount : Double) -> Color {
+  adjust_oklch(self, 0.0, -amount, 0.0)
+}
+
+///|
+/// Rotates OKLCH hue by `deg` degrees.
+pub fn Color::rotate_hue(self : Color, deg : Double) -> Color {
+  adjust_oklch(self, 0.0, 0.0, deg)
+}
+
+///|
+/// Inverts RGB channels while preserving alpha.
+pub fn Color::invert(self : Color) -> Color {
+  {
+    r: (255 - self.r.to_int()).to_byte(),
+    g: (255 - self.g.to_int()).to_byte(),
+    b: (255 - self.b.to_int()).to_byte(),
+    a: self.a,
+  }
+}
+
+///|
+/// Converts to perceptual grayscale using WCAG relative luminance.
+pub fn Color::grayscale(self : Color) -> Color {
+  let v = self.relative_luminance() |> linear_to_srgb |> unit_to_byte
+  { r: v, g: v, b: v, a: self.a, }
+}
+
+///|
+/// Mixes `self` and `other` in `space` (defaults to `Oklab`).
+pub fn Color::mix(
+  self : Color,
+  other : Color,
+  t : Double,
+  space~ : ColorSpace = .Oklab,
+) -> Color {
+  self.lerp_in(other, t, space)
+}
+
+///|
+/// Packs RGB into `0x00RRGGBB`.
+pub fn Color::to_u32_rgb(self : Color) -> UInt32 {
+  (self.r.to_int().reinterpret_as_uint() << 16) |
+    (self.g.to_int().reinterpret_as_uint() << 8) |
+    self.b.to_int().reinterpret_as_uint()
+}
+
+///|
+/// Packs RGBA into `0xRRGGBBAA`.
+pub fn Color::to_u32_rgba(self : Color) -> UInt32 {
+  (self.r.to_int().reinterpret_as_uint() << 24) |
+    (self.g.to_int().reinterpret_as_uint() << 16) |
+    (self.b.to_int().reinterpret_as_uint() << 8) |
+    self.a.to_int().reinterpret_as_uint()
+}
+
+///|
+fn fmt_fixed(v : Double, decimals : Int32) -> String {
+  let neg = v < 0.0
+  let abs_v = if neg { -v } else { v }
+  let mut scale = 1.0
+  for _ in 0..<decimals {
+    scale *= 10.0
+  }
+  let rounded = (abs_v * scale + 0.5).floor().to_int64()
+  let int_scale = scale.to_int64()
+  let int_part = rounded / int_scale
+  let frac_part = rounded % int_scale
+  let sb = StringBuilder()
+  if neg && rounded != 0L {
+    sb.write_char('-')
+  }
+  sb.write_string(int_part.to_string())
+  if decimals > 0 {
+    sb.write_char('.')
+    let frac_str = frac_part.to_string()
+    let pad = decimals - frac_str.length()
+    for _ in 0..<pad {
+      sb.write_char('0')
+    }
+    sb.write_string(frac_str)
+  }
+  sb.to_string()
+}
+
+///|
+/// Formats as CSS `rgb(r g b)`.
+pub fn Color::to_css_rgb(self : Color) -> String {
+  "rgb(\{self.r.to_int()} \{self.g.to_int()} \{self.b.to_int()})"
+}
+
+///|
+/// Formats as CSS `rgb(r g b / a)`.
+pub fn Color::to_css_rgba(self : Color) -> String {
+  let a = fmt_fixed(self.a.to_double() / BYTE_MAX_F, 3)
+  "rgb(\{self.r.to_int()} \{self.g.to_int()} \{self.b.to_int()} / \{a})"
+}
+
+///|
+/// Formats as CSS Color 4 `oklch(l c h)` (including `/ a` when `a < 255`).
+pub fn Color::to_css_oklch(self : Color) -> String {
+  let (l, c, h) = self.to_oklch()
+  let ls = fmt_fixed(l, 4)
+  let cs = fmt_fixed(c, 4)
+  let hs = fmt_fixed(h, 2)
+  if self.a == b'\xFF' {
+    "oklch(\{ls} \{cs} \{hs})"
+  } else {
+    let a = fmt_fixed(self.a.to_double() / BYTE_MAX_F, 3)
+    "oklch(\{ls} \{cs} \{hs} / \{a})"
+  }
+}

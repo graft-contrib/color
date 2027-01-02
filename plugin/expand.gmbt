@@ -1,0 +1,811 @@
+///|
+fn emit_color_const_quote(c : @color.Color) -> @elab.Quote {
+  let r : Int32 = c.r.to_int()
+  let g : Int32 = c.g.to_int()
+  let b : Int32 = c.b.to_int()
+  let a : Int32 = c.a.to_int()
+  @graft.quote! { @color.Color::{ r: $r, g: $g, b: $b, a: $a } }
+}
+
+///|
+fn color_ty() -> @elab.Ty {
+  @elab.Ty::Named({ pkg: "graft-contrib/color", name: "Color", }, [])
+}
+
+///|
+fn typed_srgb_ty() -> @elab.Ty {
+  @elab.Ty::Named(
+    { pkg: "graft-contrib/color/space", name: "TypedColor", },
+    [
+      @elab.Ty::Named({ pkg: "graft-contrib/color/space", name: "Srgb", }, []),
+      @elab.Ty::Named(
+        { pkg: "graft-contrib/color/space", name: "Straight", },
+        [],
+      ),
+    ],
+  )
+}
+
+///|
+fn emit_typed_srgb_const_quote(c : @color.Color) -> @elab.Quote {
+  let srgb_fn = @elab.Ident::pkg("graft-contrib/color/space", "srgb")
+  let r : Double = c.r.to_int().to_double() / 255.0
+  let g : Double = c.g.to_int().to_double() / 255.0
+  let b : Double = c.b.to_int().to_double() / 255.0
+  if c.a.to_int() != 255 {
+    let a : Double = c.a.to_int().to_double() / 255.0
+    @graft.quote! { $srgb_fn($r, $g, $b, a=$a) }
+  } else {
+    @graft.quote! { $srgb_fn($r, $g, $b) }
+  }
+}
+
+///|
+fn vis_pub(is_pub : Bool) -> @elab.Quote {
+  let qb = @elab.QuoteBuilder::new()
+  if is_pub {
+    qb.push_tokens("pub ")
+  }
+  qb.finish()
+}
+
+///|
+fn fmt_2dec(v : Double) -> String {
+  let scaled = (v * 100.0 + 0.5).to_int()
+  let ip = scaled / 100
+  let fp = scaled % 100
+  let fp_s = if fp < 10 { "0\{fp}" } else { fp.to_string() }
+  "\{ip}.\{fp_s}"
+}
+
+///|
+fn parse_double_opt(raw : String) -> Double? {
+  let s = raw.trim().to_owned()
+  if s.is_empty() {
+    return None
+  }
+  let v = @string.parse_double(s) catch {
+    _ => return None
+  }
+  if v.is_nan() || v.is_inf() {
+    None
+  } else {
+    Some(v)
+  }
+}
+
+///|
+fn is_hex_cu(cu : UInt16) -> Bool {
+  let c = cu.to_int()
+  (c >= 0x30 && c <= 0x39) ||
+  (c >= 0x41 && c <= 0x46) ||
+  (c >= 0x61 && c <= 0x66)
+}
+
+///|
+fn hex_error_msg(raw : String) -> String {
+  let clean = raw.trim().to_owned()
+  if clean.is_empty() {
+    return "empty hex color literal (expected `#RGB`, `#RGBA`, `#RRGGBB`, or `#RRGGBBAA`)"
+  }
+  if clean.code_unit_at(0).to_int() != 0x23 {
+    return "hex color literal '\{clean}' must start with '#'"
+  }
+  let n = clean.length() - 1
+  if n != 3 && n != 4 && n != 6 && n != 8 {
+    return "invalid hex color length \{n} in '\{clean}' (expected 3, 4, 6, or 8 hex digits)"
+  }
+  for i in 1..<clean.length() {
+    if !is_hex_cu(clean.code_unit_at(i)) {
+      return "invalid hex digit in '\{clean}'"
+    }
+  }
+  "invalid hex color literal '\{clean}'"
+}
+
+///|
+fn css_error_msg(raw : String) -> String {
+  let clean = raw.trim().to_owned().to_lower()
+  if clean.is_empty() {
+    return "empty CSS Color 4 literal"
+  }
+  if clean.has_prefix("#") {
+    return hex_error_msg(clean)
+  }
+  if clean.has_prefix("color(") && clean.has_suffix(")") {
+    let inner = clean.clamped_view(start=6, end=clean.length() - 1).to_owned()
+    let body = match inner.find("/") {
+      Some(idx) => inner.clamped_view(start=0, end=idx).to_owned()
+      None => inner
+    }
+    let toks : Array[String] = []
+    for p in body.trim().to_owned().split(" ") {
+      let t = p.to_owned().trim().to_owned()
+      if !t.is_empty() {
+        toks.push(t)
+      }
+    }
+    if toks.length() != 4 {
+      return "malformed color() literal '\{clean}': expected `<space> c1 c2 c3`"
+    }
+    let sp = toks[0]
+    if sp != "srgb" &&
+      sp != "srgb-linear" &&
+      sp != "display-p3" &&
+      sp != "rec2020" &&
+      sp != "xyz" &&
+      sp != "xyz-d65" {
+      return "unsupported CSS color() space '\{sp}' in '\{clean}'"
+    }
+    return "malformed color() literal '\{clean}'"
+  }
+  for pfx in ["oklch(", "oklab(", "lab(", "lch(", "hwb(", "hsl(", "hsla("] {
+    if clean.has_prefix(pfx) && clean.has_suffix(")") {
+      let inner = clean.clamped_view(
+        start=pfx.length(),
+        end=clean.length() - 1,
+      ).to_owned()
+      let body = match inner.find("/") {
+        Some(idx) => inner.clamped_view(start=0, end=idx).to_owned()
+        None => inner
+      }
+      if !body.contains(",") {
+        let mut count = 0
+        for p in body.trim().to_owned().split(" ") {
+          if !p.to_owned().trim().to_owned().is_empty() {
+            count += 1
+          }
+        }
+        if count != 3 {
+          return "malformed \{pfx}) literal '\{clean}': expected 3 channels (got \{count})"
+        }
+      }
+      return "malformed CSS Color 4 literal '\{clean}'"
+    }
+  }
+  if clean.has_prefix("rgb(") || clean.has_prefix("rgba(") {
+    return "malformed CSS Color 4 literal '\{clean}'"
+  }
+  "unrecognized CSS Color 4 literal '\{clean}'"
+}
+
+///|
+/// Shared parser wrapper delegating directly to `graft-contrib/color`'s
+/// authoritative CSS Color 4 and X11 (`rgb:R/G/B`) parsers.
+fn parse_css_or_x11(raw : String) -> Result[@color.Color, String] {
+  match @color.Color::parse_css(raw) {
+    Some(c) => Ok(c)
+    None => {
+      let lower = raw.trim().to_owned().to_lower()
+      if lower.has_prefix("rgb:") {
+        match @color.Color::parse_x11(raw) {
+          Some(c) => return Ok(c)
+          None => return Err("malformed X11 color literal '\{raw.trim()}'")
+        }
+      }
+      Err(css_error_msg(raw))
+    }
+  }
+}
+
+///|
+fn parse_hex_checked(raw : String) -> Result[@color.Color, String] {
+  match @color.Color::parse_hex(raw) {
+    Some(c) => Ok(c)
+    None => Err(hex_error_msg(raw))
+  }
+}
+
+///|
+fn fail_color(
+  msg : String,
+  span : @elab.Span,
+  note? : String,
+  suggestion? : (String, String),
+) -> @elab.ElabFail {
+  let mut diag = @elab.Diag::error(msg, span~)
+  if note is Some(n) {
+    diag = diag.with_note(n)
+  }
+  if suggestion is Some((smsg, repl)) {
+    diag = diag.with_suggestion(
+      {
+        message: smsg,
+        replacement: repl,
+        span,
+        applicability: @elab.SuggestionApplicability::MaybeIncorrect,
+      },
+    )
+  }
+  @elab.ElabFail::Failed(diag)
+}
+
+///|
+fn extract_tag_literal(
+  parts : Array[@elab.TextPart],
+  splices : Array[@elab.Syntax],
+  tag_name : String,
+) -> Result[String, String] {
+  if !splices.is_empty() {
+    return Err(
+      "color: @color.\{tag_name}$| requires a compile-time constant literal (runtime interpolation is not allowed)",
+    )
+  }
+  let sb = StringBuilder()
+  for p in parts {
+    sb.write_string(p.text)
+  }
+  Ok(sb.to_string().trim().to_owned())
+}
+
+///|
+fn parse_expr_string_arg(
+  args : Array[@elab.Syntax],
+  macro_name : String,
+) -> Result[String, String] {
+  if args.length() != 1 {
+    return Err(
+      "@color.\{macro_name}! expects exactly 1 string literal argument, got \{args.length()}",
+    )
+  }
+  match args[0].as_str_lit() {
+    Some(s) => Ok(s)
+    None =>
+      Err(
+        "@color.\{macro_name}! expects a quoted string literal, got '\{args[0].raw}'",
+      )
+  }
+}
+
+///|
+fn parse_u8_arg(arg : @elab.Syntax) -> Int32? {
+  match arg.as_int_lit() {
+    Some(v) => if v >= 0L && v <= 255L { Some(v.to_int()) } else { None }
+    None => None
+  }
+}
+
+///|
+/// Compile-time validated hex color literal macro supporting both tagged
+/// (`@color.hex$|#ff8800`) and expression (`@color.hex!("#ff6600")`) forms.
+///
+/// Pure Pass-4 `term_elab`: `pub const RED = @color.hex$|#ff0000` naturally
+/// skips Pass 1b and runs once in Pass 4, emitting a zero-allocation
+/// `@color.Color` constant.
+#graft.term_elab("hex")
+pub fn elab_hex(
+  ctx : @elab.TermCtx,
+  site : @elab.TermSite,
+) -> @elab.TermOut raise @elab.ElabFail {
+  match site {
+    Tag(parts~, splices~, span~, ..) => {
+      let raw = match extract_tag_literal(parts, splices, "hex") {
+        Ok(s) => s
+        Err(e) =>
+          raise fail_color(
+            e,
+            span,
+            note="use `@color.Color::parse_hex(...)` for runtime strings",
+          )
+      }
+      match parse_hex_checked(raw) {
+        Ok(c) => {
+          let detail = "hex(\{raw}) -> rgba(\{c.r.to_int()}, \{c.g.to_int()}, \{c.b.to_int()}, \{c.a.to_int()})"
+          ctx.record_hover({ span, markdown: detail, })
+          @elab.TermOut::quote(
+            emit_color_const_quote(c),
+            ty=color_ty(),
+            detail~,
+          )
+        }
+        Err(e) =>
+          raise fail_color(
+            "color: @color.hex$|: \{e}",
+            span,
+            note="supported formats: #RGB, #RGBA, #RRGGBB, #RRGGBBAA",
+            suggestion=("example valid hex color", "#ff8800"),
+          )
+      }
+    }
+    Expr(args~, span~, ..) => {
+      let raw = match parse_expr_string_arg(args, "hex") {
+        Ok(s) => s
+        Err(e) =>
+          raise fail_color(
+            "color: \{e}",
+            span,
+            note="supported formats: #RGB, #RGBA, #RRGGBB, #RRGGBBAA",
+            suggestion=("example valid hex color", "\"#ff6600\""),
+          )
+      }
+      match parse_hex_checked(raw) {
+        Ok(c) => {
+          let detail = "hex(\{raw}) -> rgba(\{c.r.to_int()}, \{c.g.to_int()}, \{c.b.to_int()}, \{c.a.to_int()})"
+          ctx.record_hover({ span, markdown: detail, })
+          @elab.TermOut::quote(
+            emit_color_const_quote(c),
+            ty=color_ty(),
+            detail~,
+          )
+        }
+        Err(e) =>
+          raise fail_color(
+            "color: @color.hex!: \{e}",
+            span,
+            note="supported formats: #RGB, #RGBA, #RRGGBB, #RRGGBBAA",
+            suggestion=("example valid hex color", "\"#ff6600\""),
+          )
+      }
+    }
+  }
+}
+
+///|
+/// Compile-time validated integer RGB/RGBA expression macro:
+/// `@color.rgb!(255, 102, 0)` or `@color.rgb!(255, 102, 0, 128)`.
+///
+/// Rejects out-of-range (`< 0` or `> 255`) or non-literal channels at compile time
+/// and emits a zero-allocation `@color.Color` constant.
+#graft.term_elab("rgb")
+pub fn elab_rgb(
+  ctx : @elab.TermCtx,
+  site : @elab.TermSite,
+) -> @elab.TermOut raise @elab.ElabFail {
+  guard site is Expr(args~, span~, ..) else {
+    let sp = match site {
+      Expr(span~, ..) | Tag(span~, ..) => span
+    }
+    raise fail_color(
+      "color: @color.rgb! expects call syntax `@color.rgb!(r, g, b [, a])`",
+      sp,
+    )
+  }
+  if args.length() != 3 && args.length() != 4 {
+    raise fail_color(
+      "color: @color.rgb! expects 3 or 4 integer channel literals (0..255), got \{args.length()}",
+      span,
+      suggestion=("example valid RGB literal", "255, 102, 0"),
+    )
+  }
+  guard parse_u8_arg(args[0]) is Some(r) else {
+    raise fail_color(
+      "color: @color.rgb! invalid red channel '\{args[0].raw}' (expected integer 0..255)",
+      args[0].span,
+    )
+  }
+  guard parse_u8_arg(args[1]) is Some(g) else {
+    raise fail_color(
+      "color: @color.rgb! invalid green channel '\{args[1].raw}' (expected integer 0..255)",
+      args[1].span,
+    )
+  }
+  guard parse_u8_arg(args[2]) is Some(b) else {
+    raise fail_color(
+      "color: @color.rgb! invalid blue channel '\{args[2].raw}' (expected integer 0..255)",
+      args[2].span,
+    )
+  }
+  let a = if args.length() == 4 {
+    guard parse_u8_arg(args[3]) is Some(av) else {
+      raise fail_color(
+        "color: @color.rgb! invalid alpha channel '\{args[3].raw}' (expected integer 0..255)",
+        args[3].span,
+      )
+    }
+    av
+  } else {
+    255
+  }
+  let c = @color.Color::rgba(r, g, b, a)
+  let detail = "rgb(\{r}, \{g}, \{b}, \{a})"
+  ctx.record_hover({ span, markdown: detail, })
+  @elab.TermOut::quote(emit_color_const_quote(c), ty=color_ty(), detail~)
+}
+
+///|
+/// Compile-time validated CSS Color 4 / X11 macro supporting both tagged
+/// (`@color.css$|oklch(0.7 0.15 180)`) and expression (`@color.css!("rebeccapurple")`) forms.
+#graft.term_elab("css")
+pub fn elab_css(
+  ctx : @elab.TermCtx,
+  site : @elab.TermSite,
+) -> @elab.TermOut raise @elab.ElabFail {
+  match site {
+    Tag(parts~, splices~, span~, ..) => {
+      let raw = match extract_tag_literal(parts, splices, "css") {
+        Ok(s) => s
+        Err(e) =>
+          raise fail_color(
+            e,
+            span,
+            note="use `@color.Color::parse_css(...)` for runtime strings",
+          )
+      }
+      match parse_css_or_x11(raw) {
+        Ok(c) => {
+          let detail = "css(\{raw}) -> rgba(\{c.r.to_int()}, \{c.g.to_int()}, \{c.b.to_int()}, \{c.a.to_int()})"
+          ctx.record_hover({ span, markdown: detail, })
+          @elab.TermOut::quote(
+            emit_color_const_quote(c),
+            ty=color_ty(),
+            detail~,
+          )
+        }
+        Err(e) =>
+          raise fail_color(
+            "color: @color.css$|: \{e}",
+            span,
+            note="supported CSS Color 4 syntax: #hex, named colors, rgb()/rgba(), hsl()/hsla(), hwb(), lab(), lch(), oklab(), oklch(), color(), rgb:R/G/B",
+          )
+      }
+    }
+    Expr(args~, span~, ..) => {
+      let raw = match parse_expr_string_arg(args, "css") {
+        Ok(s) => s
+        Err(e) =>
+          raise fail_color(
+            "color: \{e}",
+            span,
+            note="supported CSS Color 4 syntax: #hex, named colors, rgb(), hsl(), hwb(), lab(), lch(), oklab(), oklch(), color(), rgb:R/G/B",
+          )
+      }
+      match parse_css_or_x11(raw) {
+        Ok(c) => {
+          let detail = "css(\{raw}) -> rgba(\{c.r.to_int()}, \{c.g.to_int()}, \{c.b.to_int()}, \{c.a.to_int()})"
+          ctx.record_hover({ span, markdown: detail, })
+          @elab.TermOut::quote(
+            emit_color_const_quote(c),
+            ty=color_ty(),
+            detail~,
+          )
+        }
+        Err(e) =>
+          raise fail_color(
+            "color: @color.css!: \{e}",
+            span,
+            note="supported CSS Color 4 syntax: #hex, named colors, rgb()/rgba(), hsl()/hsla(), hwb(), lab(), lch(), oklab(), oklch(), color(), rgb:R/G/B",
+          )
+      }
+    }
+  }
+}
+
+///|
+/// Compile-time validated hex/CSS/X11 literal lowered directly to a
+/// `@space.TypedColor[@space.Srgb, @space.Straight]` via `@space.srgb(...)`:
+/// `@color.srgb!("#ff6600")`, `@color.srgb!("oklch(0.7 0.15 180)")`.
+#graft.term_elab("srgb")
+pub fn elab_srgb(
+  ctx : @elab.TermCtx,
+  site : @elab.TermSite,
+) -> @elab.TermOut raise @elab.ElabFail {
+  guard site is Expr(args~, span~, ..) else {
+    let sp = match site {
+      Expr(span~, ..) | Tag(span~, ..) => span
+    }
+    raise fail_color(
+      "color: @color.srgb! expects call syntax `@color.srgb!(\"#ff6600\")`",
+      sp,
+    )
+  }
+  let raw = match parse_expr_string_arg(args, "srgb") {
+    Ok(s) => s
+    Err(e) =>
+      raise fail_color(
+        "color: \{e}",
+        span,
+        note="accepts any compile-time validated #hex, CSS Color 4, or X11 string literal",
+      )
+  }
+  match parse_css_or_x11(raw) {
+    Ok(c) => {
+      let detail = "srgb(\{raw}) -> TypedColor[Srgb, Straight](\{c.r.to_int()}/255, \{c.g.to_int()}/255, \{c.b.to_int()}/255, \{c.a.to_int()}/255)"
+      ctx.record_hover({ span, markdown: detail, })
+      @elab.TermOut::quote(
+        emit_typed_srgb_const_quote(c),
+        ty=typed_srgb_ty(),
+        detail~,
+      )
+    }
+    Err(e) =>
+      raise fail_color(
+        "color: @color.srgb!: \{e}",
+        span,
+        note="accepts any compile-time validated #hex, CSS Color 4, or X11 string literal",
+      )
+  }
+}
+
+///|
+fn parse_check_rule(raw : String, default_min : Double) -> Result[(
+  String,
+  String,
+  Double,
+), String] {
+  let s = raw.trim().to_owned()
+  let (pair_part, req_ratio) = match s.find(">=") {
+    Some(idx) => {
+      let lhs = s.clamped_view(start=0, end=idx).to_owned().trim().to_owned()
+      let rhs = s.clamped_view(
+        start=idx + 2,
+        end=s.length(),
+      ).to_owned().trim().to_owned()
+      guard parse_double_opt(rhs) is Some(r) && r >= 1.0 && r <= 21.0 else {
+        return Err(
+          "invalid contrast threshold '\{rhs}' in rule '\{s}' (expected 1.0..21.0)",
+        )
+      }
+      (lhs, r)
+    }
+    None => (s, default_min)
+  }
+  guard pair_part.find(":") is Some(colon) else {
+    return Err(
+      "invalid contrast rule '\{s}' (expected `fg:bg` or `fg:bg>=4.5`)",
+    )
+  }
+  let fg = pair_part.clamped_view(
+    start=0,
+    end=colon,
+  ).to_owned().trim().to_owned()
+  let bg = pair_part.clamped_view(
+    start=colon + 1,
+    end=pair_part.length(),
+  ).to_owned().trim().to_owned()
+  if fg.is_empty() || bg.is_empty() {
+    return Err("empty swatch name in contrast rule '\{s}'")
+  }
+  Ok((fg, bg, req_ratio))
+}
+
+///|
+fn is_color_field_ty(ty : @elab.Ty) -> Bool {
+  match ty {
+    Named(tr, args) if args.is_empty() =>
+      tr.name == "Color" &&
+        (tr.pkg == "" || tr.pkg == "color" || tr.pkg == "graft-contrib/color")
+    _ => false
+  }
+}
+
+///|
+fn parse_palette_kv(args : @elab.Syntax) -> Map[String, @elab.Syntax] {
+  let out : Map[String, @elab.Syntax] = Map([])
+  for entry in args.split_top_level(",") {
+    let parts = entry.split_top_level("=")
+    if parts.length() == 2 {
+      let key = match parts[0].as_ident() {
+        Some(id) => id.name
+        None => parts[0].raw.trim().to_owned()
+      }
+      if !key.is_empty() {
+        out[key] = parts[1]
+      }
+    }
+  }
+  out
+}
+
+///|
+/// Compile-time validated typed theme palette generator attribute (`#@color.palette(...)`).
+///
+/// Validates EVERY color literal and EVERY WCAG 2.1 contrast ratio at compile
+/// time using `graft-contrib/color`'s authoritative parser, blending, and
+/// contrast ratio functions, raising exact `@elab.Diag` errors on invalid
+/// colors, missing fields, or failed contrast pairs.
+#graft.decl_elab("palette")
+pub fn elab_palette(
+  ctx : @elab.DeclCtx,
+  site : @elab.DeclSite,
+) -> @elab.DeclOut raise @elab.ElabFail {
+  ignore(ctx)
+  guard site is Attr(target~, args~, span~, ..) else {
+    let sp = match site {
+      Attr(span~, ..)
+      | ConstExpr(span~, ..)
+      | ConstTag(span~, ..)
+      | ItemMacro(span~, ..) => span
+    }
+    raise fail_color(
+      "color: #@color.palette can only be attached to a struct",
+      sp,
+    )
+  }
+  let sv = match target {
+    Struct(sv) => {
+      if !sv.type_params.is_empty() {
+        raise fail_color(
+          "color: #@color.palette on '\{sv.name}' does not support generic structs (got \{sv.type_params.length()} type parameter(s))",
+          span,
+        )
+      }
+      if sv.fields.is_empty() {
+        raise fail_color(
+          "color: #@color.palette on '\{sv.name}' requires a record struct with at least one swatch field",
+          span,
+        )
+      }
+      sv
+    }
+    Enum(ev) =>
+      raise fail_color(
+        "color: #@color.palette can only be attached to a struct, got enum '\{ev.name}'",
+        span,
+      )
+    _ =>
+      raise fail_color(
+        "color: #@color.palette can only be attached to a struct, got '\{target.name()}'",
+        span,
+      )
+  }
+  let sname = sv.name
+  let kv = parse_palette_kv(args)
+  let default_min = match kv.get("min_contrast") {
+    Some(val_stx) => {
+      let clean_min = match val_stx.as_str_lit() {
+        Some(u) => u
+        None => val_stx.raw.trim().to_owned()
+      }
+      guard parse_double_opt(clean_min) is Some(v) &&
+        v >= 1.0 &&
+        v <= 21.0 else {
+        raise fail_color(
+          "color: #@color.palette on '\{sname}': invalid min_contrast '\{val_stx.raw}' (expected 1.0..21.0)",
+          val_stx.span,
+        )
+      }
+      v
+    }
+    None => 4.5
+  }
+  let field_names : Map[String, Bool] = Map([])
+  for f in sv.fields {
+    field_names[f.name] = true
+  }
+  for k, v_stx in kv {
+    if k != "min_contrast" && k != "check" && !field_names.contains(k) {
+      raise fail_color(
+        "color: #@color.palette on '\{sname}': unknown swatch key '\{k}' (not a field of '\{sname}')",
+        v_stx.span,
+        note="every non-directive argument must match a struct field name (directives: `min_contrast`, `check`)",
+      )
+    }
+  }
+  let parsed_swatches : Map[String, @color.Color] = Map([])
+  let ordered_swatches : Array[(String, @color.Color)] = []
+  for f in sv.fields {
+    if !is_color_field_ty(f.ty) {
+      raise fail_color(
+        "color: #@color.palette on '\{sname}': field '\{f.name}' has type '\{f.ty.to_source()}' (expected `Color` or `@color.Color`)",
+        f.span,
+      )
+    }
+    guard kv.get(f.name) is Some(val_stx) else {
+      raise fail_color(
+        "color: #@color.palette on '\{sname}': missing color specification for field '\{f.name}'",
+        span,
+        suggestion=(
+          "add `\{f.name} = \"#rrggbb\"` to #@color.palette(...)",
+          "\{f.name} = \"#ffffff\"",
+        ),
+      )
+    }
+    let lit = match val_stx.as_str_lit() {
+      Some(s) => s
+      None =>
+        raise fail_color(
+          "color: #@color.palette on '\{sname}': field '\{f.name}' expects a quoted CSS/hex string literal, got '\{val_stx.raw}'",
+          val_stx.span,
+        )
+    }
+    let col = match parse_css_or_x11(lit) {
+      Ok(c) => c
+      Err(msg) =>
+        raise fail_color(
+          "color: #@color.palette on '\{sname}' field '\{f.name}': \{msg}",
+          val_stx.span,
+        )
+    }
+    parsed_swatches[f.name] = col
+    ordered_swatches.push((f.name, col))
+  }
+  let mut checked_count : Int32 = 0
+  if kv.get("check") is Some(check_stx) {
+    let check_str = match check_stx.as_str_lit() {
+      Some(s) => s
+      None =>
+        raise fail_color(
+          "color: #@color.palette on '\{sname}': `check` must be a quoted comma-separated list of `fg:bg` pairs",
+          check_stx.span,
+        )
+    }
+    for raw_rule in check_str.split(",") {
+      let rule = raw_rule.to_owned().trim().to_owned()
+      if rule.is_empty() {
+        continue
+      }
+      let (fg_name, bg_name, req_ratio) = match parse_check_rule(
+        rule,
+        default_min,
+      ) {
+        Ok(r) => r
+        Err(msg) =>
+          raise fail_color(
+            "color: #@color.palette on '\{sname}': \{msg}",
+            check_stx.span,
+          )
+      }
+      guard parsed_swatches.get(fg_name) is Some(fg_c) else {
+        raise fail_color(
+          "color: #@color.palette on '\{sname}': contrast check '\{rule}' references unknown swatch '\{fg_name}'",
+          check_stx.span,
+        )
+      }
+      guard parsed_swatches.get(bg_name) is Some(bg_c) else {
+        raise fail_color(
+          "color: #@color.palette on '\{sname}': contrast check '\{rule}' references unknown swatch '\{bg_name}'",
+          check_stx.span,
+        )
+      }
+      let eff_fg = fg_c.blend_over(bg_c)
+      let actual = eff_fg.contrast_ratio(bg_c)
+      if actual + 1.0e-6 < req_ratio {
+        let actual_s = fmt_2dec(actual)
+        let req_s = fmt_2dec(req_ratio)
+        raise fail_color(
+          "color: #@color.palette on '\{sname}': WCAG contrast check '\{fg_name}:\{bg_name}' failed (\{actual_s}:1 < required \{req_s}:1)",
+          check_stx.span,
+          note="adjust lightness or chroma of the foreground/background swatch to satisfy WCAG contrast",
+        )
+      }
+      checked_count += 1
+    }
+  }
+  let vis = vis_pub(sv.vis.is_pub())
+  let sname_id = @elab.Ident::raw(sname)
+  let items : Array[@elab.Quote] = []
+  let field_inits : Array[@elab.Quote] = []
+  let swatch_pairs : Array[@elab.Quote] = []
+  for pair in ordered_swatches {
+    let (fname, col) = pair
+    let fname_id = @elab.Ident::raw(fname)
+    let fname_lit = @elab.Lit::str(fname)
+    let col_q = emit_color_const_quote(col)
+    items.push(
+      @graft.quote! {
+        $(@elab.Quote::doc("Compile-time validated `\{fname}` swatch constant for `\{sname}`."))$(vis)fn $sname_id::$fname_id() -> @color.Color {
+          $col_q
+        }
+      },
+    )
+    field_inits.push(@graft.quote! { $fname_id: $col_q, })
+    swatch_pairs.push(@graft.quote! { ($fname_lit, $col_q), })
+  }
+  items.push(
+    @graft.quote! {
+      $(@elab.Quote::doc("Constructs the compile-time validated `\{sname}` theme palette."))$(vis)fn $sname_id::palette() -> $sname_id {
+        $sname_id::{
+          $*(field_inits, "\n")
+        }
+      }
+    },
+  )
+  items.push(
+    @graft.quote! {
+      $(@elab.Quote::doc("Returns all compile-time validated `(name, Color)` swatches of `\{sname}`."))$(vis)fn $sname_id::swatches() -> Array[(String, @color.Color)] {
+        [
+          $*(swatch_pairs, "\n")
+        ]
+      }
+    },
+  )
+  items.push(
+    @graft.quote! {
+      $(@elab.Quote::doc("Returns the compile-time enforced minimum WCAG contrast target for `\{sname}`."))$(vis)fn $sname_id::min_contrast() -> Double {
+        $default_min
+      }
+    },
+  )
+  let detail = "palette(\{sname}, \{ordered_swatches.length()} swatches, \{checked_count} contrast check(s))"
+  @elab.DeclOut::items(@elab.Quote::items(items), detail~)
+}

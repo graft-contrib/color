@@ -1,0 +1,64 @@
+///|
+/// Custom external color space proving `ColorSpace` is open to user-defined
+/// spaces with their own associated `Channels` representation.
+#derive(Eq, Debug)
+struct LumaOnly {}
+
+///|
+#derive(Eq, Debug)
+struct LumaChannel {
+  y : Double
+}
+
+///|
+impl @model.ColorSpace for LumaOnly {
+  type Channels = LumaChannel
+  type Gamut = @model.UnboundedGamut
+  fn space_name(_self) {
+    "luma"
+  }
+  fn is_linear(_self) {
+    true
+  }
+  fn gamut_tag(_self) {
+    @model.UnboundedGamut::{ }
+  }
+  fn to_linear_rgb(_self, ch) {
+    (ch.y, ch.y, ch.y)
+  }
+  fn from_linear_rgb(_self, r, g, b) {
+    { y: 0.2126 * r + 0.7152 * g + 0.0722 * b, }
+  }
+}
+
+///|
+test "color/space/model blackbox: open ColorSpace, SpaceCodec, and AlphaState" {
+  let luma = LumaOnly::{ }
+  assert_eq(luma, LumaOnly::{ })
+  assert_eq(@model.describe_space(luma), "luma (linear)")
+  let ch : LumaChannel = @model.channels_from_linear(luma, 0.5, 0.5, 0.5)
+  assert_true((ch.y - 0.5).abs() < 1.0e-9)
+  let (lr, lg, lb) = @model.channels_to_linear(luma, ch)
+  assert_true((lr - 0.5).abs() < 1.0e-9)
+  assert_true((lg - 0.5).abs() < 1.0e-9)
+  assert_true((lb - 0.5).abs() < 1.0e-9)
+
+  // AlphaState & AlphaCodec contracts
+  assert_false(@model.AlphaState::is_premultiplied(@model.Straight::{ }))
+  assert_eq(
+    @model.AlphaState::alpha_state_name(@model.Straight::{ }),
+    "straight",
+  )
+  assert_true(@model.AlphaState::is_premultiplied(@model.Premul::{ }))
+  assert_eq(@model.AlphaState::alpha_state_name(@model.Premul::{ }), "premul")
+
+  // TypedColor phantom space/alpha preservation
+  let c : @model.TypedColor[@model.Srgb, @model.Straight] = @model.TypedColor::from_channels(
+    0.25,
+    0.5,
+    0.75,
+    1.0,
+  )
+  assert_eq(c.channels(), (0.25, 0.5, 0.75))
+  assert_true((c.alpha() - 1.0).abs() < 1.0e-9)
+}

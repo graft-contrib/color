@@ -1,0 +1,37 @@
+///|
+#derive(Eq, Debug)
+#@color.palette(bg="#1a1b26", fg="#c0caf5", check="fg:bg>=7.0")
+pub(all) struct NightBase {
+  bg : @color.Color
+  fg : @color.Color
+}
+
+///|
+#derive(Eq, Debug)
+#@color.palette(bg="#1a1b26", accent="oklch(0.72 0.16 255)", check="accent:bg")
+pub(all) struct NightAccent {
+  bg : @color.Color
+  accent : @color.Color
+}
+
+///|
+test "color/plugin: #@color.palette end-to-end macro expansion and WCAG verification" {
+  let base = NightBase::palette()
+  assert_eq(base.bg, NightBase::bg())
+  assert_eq(base.fg, NightBase::fg())
+  assert_eq(base.bg, @color.Color::from_hex_rgb(0x1A1B26U))
+  assert_eq(base.fg, @color.Color::from_hex_rgb(0xC0CAF5U))
+  assert_eq(NightBase::swatches().length(), 2)
+  assert_true((NightBase::min_contrast() - 4.5).abs() < 1.0e-6)
+  assert_true(base.fg.contrast_ratio(base.bg) >= 7.0)
+
+  let acc = NightAccent::palette()
+  assert_eq(acc.accent, NightAccent::accent())
+  assert_true(acc.accent.contrast_ratio(acc.bg) >= 4.5)
+
+  // Also test @color.hex$| and @color.css$| in exts pipeline
+  let c1 : @color.Color = @color.hex$|#ff8800
+  let c2 : @color.Color = @color.css$|oklch(0.7 0.15 180)
+  assert_eq(c1, @color.Color::rgb(255, 136, 0))
+  assert_eq(c2.a, b'\xFF')
+}

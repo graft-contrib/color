@@ -1,0 +1,994 @@
+///|
+/// Standard WCAG 2.1 AA normal-text minimum contrast ratio (`4.5:1`).
+pub const WCAG_AA_CONTRAST : Double = 4.5
+
+///|
+/// Standard WCAG 2.1 AA large-text minimum contrast ratio (`3.0:1`).
+pub const WCAG_AA_LARGE_CONTRAST : Double = 3.0
+
+///|
+/// Standard WCAG 2.1 AAA normal-text minimum contrast ratio (`7.0:1`).
+pub const WCAG_AAA_CONTRAST : Double = 7.0
+
+///|
+/// CIE D65 standard illuminant tristimulus whitepoint.
+pub const D65_X : Double = 0.95047
+
+///|
+pub const D65_Y : Double = 1.00000
+
+///|
+pub const D65_Z : Double = 1.08883
+
+///|
+/// CIE D50 print-industry illuminant tristimulus whitepoint.
+pub const D50_X : Double = 0.96422
+
+///|
+pub const D50_Y : Double = 1.00000
+
+///|
+pub const D50_Z : Double = 0.82521
+
+///|
+pub type Srgb = @model.Srgb
+
+///|
+pub type LinearRgb = @model.LinearRgb
+
+///|
+pub type LinearSrgb = @model.LinearRgb
+
+///|
+pub type Oklab = @model.Oklab
+
+///|
+pub type Oklch = @model.Oklch
+
+///|
+pub type Hsl = @model.Hsl
+
+///|
+pub type Lab = @model.Lab
+
+///|
+pub type DisplayP3 = @model.DisplayP3
+
+///|
+pub type Xyz = @model.Xyz
+
+///|
+pub type Straight = @model.Straight
+
+///|
+pub type Premul = @model.Premul
+
+///|
+pub type SrgbGamut = @model.SrgbGamut
+
+///|
+pub type DisplayP3Gamut = @model.DisplayP3Gamut
+
+///|
+pub type UnboundedGamut = @model.UnboundedGamut
+
+///|
+pub type TypedColor[Space, Alpha] = @model.TypedColor[Space, Alpha]
+
+///|
+/// Compile-time Match Type mapping each color space tag `S` to its structured
+/// `NamedTuple` channel row (`#(r~, g~, b~, a~)`, `#(l~, c~, h~, a~)`, `#(h~, s~, l~, a~)`, etc.).
+pub type ChannelRow[S] = match S {
+  @model.Srgb => #(r : Double, g : Double, b : Double, a : Double)
+  @model.LinearRgb => #(r : Double, g : Double, b : Double, a : Double)
+  @model.Oklab => #(l : Double, a_ch : Double, b_ch : Double, a : Double)
+  @model.Oklch => #(l : Double, c : Double, h : Double, a : Double)
+  @model.Hsl => #(h : Double, s : Double, l : Double, a : Double)
+  @model.Lab => #(l : Double, a_ch : Double, b_ch : Double, a : Double)
+  @model.DisplayP3 => #(r : Double, g : Double, b : Double, a : Double)
+  @model.Xyz => #(x : Double, y : Double, z : Double, a : Double)
+  Other => CompileError["color/space: unsupported color space for ChannelRow: ", Other]
+}
+
+///|
+/// Compile-time predicate classifying whether color space `S` is linear-light.
+pub type IsLinear[S] = match S {
+  @model.LinearRgb => true
+  @model.Xyz => true
+  @model.Srgb => false
+  @model.Oklab => false
+  @model.Oklch => false
+  @model.Hsl => false
+  @model.Lab => false
+  @model.DisplayP3 => false
+  Other => CompileError["color/space: unsupported color space for IsLinear: ", Other]
+}
+
+///|
+/// Compile-time Match Type mapping each color space `S` to its gamut envelope tag.
+pub type SpaceGamut[S] = match S {
+  @model.Srgb => @model.SrgbGamut
+  @model.LinearRgb => @model.SrgbGamut
+  @model.Hsl => @model.SrgbGamut
+  @model.DisplayP3 => @model.DisplayP3Gamut
+  @model.Oklab => @model.UnboundedGamut
+  @model.Oklch => @model.UnboundedGamut
+  @model.Lab => @model.UnboundedGamut
+  @model.Xyz => @model.UnboundedGamut
+  Other => CompileError["color/space: unsupported color space for SpaceGamut: ", Other]
+}
+
+///|
+/// Compile-time Match Type validating a space tag and resolving `"via_linear_rgb"`
+/// for valid non-direct space pairs, or `CompileError` for invalid space tags.
+type ValidSpacePair[From, To] = match From {
+  @model.Srgb => ValidSpaceDst[To]
+  @model.LinearRgb => ValidSpaceDst[To]
+  @model.Oklab => ValidSpaceDst[To]
+  @model.Oklch => ValidSpaceDst[To]
+  @model.Hsl => ValidSpaceDst[To]
+  @model.Lab => ValidSpaceDst[To]
+  @model.DisplayP3 => ValidSpaceDst[To]
+  @model.Xyz => ValidSpaceDst[To]
+  Other => CompileError["color/space: unsupported source color space in ConvertPath: ", Other]
+}
+
+///|
+type ValidSpaceDst[To] = match To {
+  @model.Srgb => "via_linear_rgb"
+  @model.LinearRgb => "via_linear_rgb"
+  @model.Oklab => "via_linear_rgb"
+  @model.Oklch => "via_linear_rgb"
+  @model.Hsl => "via_linear_rgb"
+  @model.Lab => "via_linear_rgb"
+  @model.DisplayP3 => "via_linear_rgb"
+  @model.Xyz => "via_linear_rgb"
+  Other => CompileError["color/space: unsupported destination color space in ConvertPath: ", Other]
+}
+
+///|
+/// Compile-time Match Type classifying the optimal conversion strategy between
+/// any two color spaces (`"identity"`, `"direct_polar"`, `"direct_transfer"`,
+/// `"direct_cylindrical"`, `"direct_cie"`, `"direct_matrix"`, or `"via_linear_rgb"`).
+pub type ConvertPath[From, To] = match (From, To) {
+  (@model.Srgb, @model.Srgb) => "identity"
+  (@model.LinearRgb, @model.LinearRgb) => "identity"
+  (@model.Oklab, @model.Oklab) => "identity"
+  (@model.Oklch, @model.Oklch) => "identity"
+  (@model.Hsl, @model.Hsl) => "identity"
+  (@model.Lab, @model.Lab) => "identity"
+  (@model.DisplayP3, @model.DisplayP3) => "identity"
+  (@model.Xyz, @model.Xyz) => "identity"
+  (@model.Oklab, @model.Oklch) => "direct_polar"
+  (@model.Oklch, @model.Oklab) => "direct_polar"
+  (@model.Srgb, @model.LinearRgb) => "direct_transfer"
+  (@model.LinearRgb, @model.Srgb) => "direct_transfer"
+  (@model.Srgb, @model.Hsl) => "direct_cylindrical"
+  (@model.Hsl, @model.Srgb) => "direct_cylindrical"
+  (@model.Lab, @model.Xyz) => "direct_cie"
+  (@model.Xyz, @model.Lab) => "direct_cie"
+  (@model.LinearRgb, @model.Xyz) => "direct_matrix"
+  (@model.Xyz, @model.LinearRgb) => "direct_matrix"
+  (@model.DisplayP3, @model.Xyz) => "direct_matrix"
+  (@model.Xyz, @model.DisplayP3) => "direct_matrix"
+  (Src, Dst) => ValidSpacePair[Src, Dst]
+}
+
+///|
+/// Compile-time Match Type enforcing same-space blending: evaluates to the shared
+/// space when `S1` and `S2` match, and rejects mismatched color spaces with a
+/// caller-facing `CompileError` unless converted first.
+pub type BlendResult[S1, S2] = match (S1, S2) {
+  (@model.Srgb, @model.Srgb) => @model.Srgb
+  (@model.LinearRgb, @model.LinearRgb) => @model.LinearRgb
+  (@model.Oklab, @model.Oklab) => @model.Oklab
+  (@model.Oklch, @model.Oklch) => @model.Oklch
+  (@model.Hsl, @model.Hsl) => @model.Hsl
+  (@model.Lab, @model.Lab) => @model.Lab
+  (@model.DisplayP3, @model.DisplayP3) => @model.DisplayP3
+  (@model.Xyz, @model.Xyz) => @model.Xyz
+  (
+    A,
+    B,
+  ) => CompileError["color/space: cannot blend mismatched color spaces ", A, " and ", B, " — convert to a common space first"]
+}
+
+///|
+/// Clamps a floating-point channel to `[0.0, 1.0]` (`NaN` maps to `0.0`).
+#inline
+pub fn clamp01(v : Double) -> Double {
+  if !(v > 0.0) {
+    0.0
+  } else if v >= 1.0 { 1.0 } else { v }
+}
+
+///|
+/// Constructs a straight `TypedColor[Srgb, Straight]` from normalized `[0, 1]` channels.
+pub fn srgb(
+  r : Double,
+  g : Double,
+  b : Double,
+  a~ : Double = 1.0,
+) -> @model.TypedColor[@model.Srgb, @model.Straight] {
+  @model.TypedColor::from_channels(r, g, b, clamp01(a))
+}
+
+///|
+/// Constructs a straight `TypedColor[LinearRgb, Straight]` from linear-light channels.
+pub fn linear_rgb(
+  r : Double,
+  g : Double,
+  b : Double,
+  a~ : Double = 1.0,
+) -> @model.TypedColor[@model.LinearRgb, @model.Straight] {
+  @model.TypedColor::from_channels(r, g, b, clamp01(a))
+}
+
+///|
+/// Constructs a straight `TypedColor[LinearSrgb, Straight]` from linear-light channels.
+pub fn linear_srgb(
+  r : Double,
+  g : Double,
+  b : Double,
+  a~ : Double = 1.0,
+) -> @model.TypedColor[@model.LinearRgb, @model.Straight] {
+  @model.TypedColor::from_channels(r, g, b, clamp01(a))
+}
+
+///|
+/// Constructs a straight `TypedColor[Oklab, Straight]` from OKLab `(l, a_ch, b_ch)`.
+pub fn oklab(
+  l : Double,
+  a_ch : Double,
+  b_ch : Double,
+  a~ : Double = 1.0,
+) -> @model.TypedColor[@model.Oklab, @model.Straight] {
+  @model.TypedColor::from_channels(l, a_ch, b_ch, clamp01(a))
+}
+
+///|
+/// Constructs a straight `TypedColor[Oklch, Straight]` from polar OKLCH `(l, c, h_deg)`.
+pub fn oklch(
+  l : Double,
+  c : Double,
+  h_deg : Double,
+  a~ : Double = 1.0,
+) -> @model.TypedColor[@model.Oklch, @model.Straight] {
+  @model.TypedColor::from_channels(
+    l,
+    if c > 0.0 { c } else { 0.0 },
+    @model.norm_hue(h_deg),
+    clamp01(a),
+  )
+}
+
+///|
+/// Constructs a straight `TypedColor[Hsl, Straight]` from cylindrical HSL `(h_deg, s, l)`.
+pub fn hsl(
+  h_deg : Double,
+  s : Double,
+  l : Double,
+  a~ : Double = 1.0,
+) -> @model.TypedColor[@model.Hsl, @model.Straight] {
+  @model.TypedColor::from_channels(
+    @model.norm_hue(h_deg),
+    clamp01(s),
+    clamp01(l),
+    clamp01(a),
+  )
+}
+
+///|
+/// Constructs a straight `TypedColor[Lab, Straight]` from CIE 1976 L*a*b* `(l, a_ch, b_ch)`.
+pub fn lab(
+  l : Double,
+  a_ch : Double,
+  b_ch : Double,
+  a~ : Double = 1.0,
+) -> @model.TypedColor[@model.Lab, @model.Straight] {
+  @model.TypedColor::from_channels(l, a_ch, b_ch, clamp01(a))
+}
+
+///|
+/// Constructs a straight `TypedColor[DisplayP3, Straight]` from Display P3 channels.
+pub fn display_p3(
+  r : Double,
+  g : Double,
+  b : Double,
+  a~ : Double = 1.0,
+) -> @model.TypedColor[@model.DisplayP3, @model.Straight] {
+  @model.TypedColor::from_channels(r, g, b, clamp01(a))
+}
+
+///|
+/// Constructs a straight `TypedColor[Xyz, Straight]` from CIE 1931 XYZ (D65) channels.
+pub fn xyz(
+  x : Double,
+  y : Double,
+  z : Double,
+  a~ : Double = 1.0,
+) -> @model.TypedColor[@model.Xyz, @model.Straight] {
+  @model.TypedColor::from_channels(x, y, z, clamp01(a))
+}
+
+///|
+/// Premultiplies the color channels of a `Straight` color by its alpha, returning
+/// `TypedColor[S, Premul]`. For polar `Oklch`, `L` and `C` scale by alpha while
+/// hue `c2` stays invariant; for cylindrical `Hsl`, `S` and `L` scale by alpha
+/// while hue `c0` stays invariant.
+#graft.monomorph
+pub fn[S] to_premul(
+  c : @model.TypedColor[S, @model.Straight],
+) -> @model.TypedColor[S, @model.Premul] {
+  let a = clamp01(c.a)
+  #inline match S {
+    @model.Oklch =>
+      @model.TypedColor::from_channels(c.c0 * a, c.c1 * a, c.c2, a)
+    @model.Srgb =>
+      @model.TypedColor::from_channels(c.c0 * a, c.c1 * a, c.c2 * a, a)
+    @model.LinearRgb =>
+      @model.TypedColor::from_channels(c.c0 * a, c.c1 * a, c.c2 * a, a)
+    @model.Oklab =>
+      @model.TypedColor::from_channels(c.c0 * a, c.c1 * a, c.c2 * a, a)
+    @model.Hsl => @model.TypedColor::from_channels(c.c0, c.c1 * a, c.c2 * a, a)
+    @model.Lab =>
+      @model.TypedColor::from_channels(c.c0 * a, c.c1 * a, c.c2 * a, a)
+    @model.DisplayP3 =>
+      @model.TypedColor::from_channels(c.c0 * a, c.c1 * a, c.c2 * a, a)
+    @model.Xyz =>
+      @model.TypedColor::from_channels(c.c0 * a, c.c1 * a, c.c2 * a, a)
+    _ =>
+      @graft.compile_error!("color/space::to_premul: unsupported color space")
+  }
+}
+
+///|
+/// Un-premultiplies a `Premul` color back to `Straight` alpha (`a <= 0` maps to
+/// zeroed channels without NaN division).
+#graft.monomorph
+pub fn[S] to_straight(
+  c : @model.TypedColor[S, @model.Premul],
+) -> @model.TypedColor[S, @model.Straight] {
+  let a = clamp01(c.a)
+  if a <= 0.0 {
+    @model.TypedColor::from_channels(0.0, 0.0, 0.0, 0.0)
+  } else {
+    #inline match S {
+      @model.Oklch =>
+        @model.TypedColor::from_channels(c.c0 / a, c.c1 / a, c.c2, a)
+      @model.Srgb =>
+        @model.TypedColor::from_channels(c.c0 / a, c.c1 / a, c.c2 / a, a)
+      @model.LinearRgb =>
+        @model.TypedColor::from_channels(c.c0 / a, c.c1 / a, c.c2 / a, a)
+      @model.Oklab =>
+        @model.TypedColor::from_channels(c.c0 / a, c.c1 / a, c.c2 / a, a)
+      @model.Hsl =>
+        @model.TypedColor::from_channels(c.c0, c.c1 / a, c.c2 / a, a)
+      @model.Lab =>
+        @model.TypedColor::from_channels(c.c0 / a, c.c1 / a, c.c2 / a, a)
+      @model.DisplayP3 =>
+        @model.TypedColor::from_channels(c.c0 / a, c.c1 / a, c.c2 / a, a)
+      @model.Xyz =>
+        @model.TypedColor::from_channels(c.c0 / a, c.c1 / a, c.c2 / a, a)
+      _ =>
+        @graft.compile_error!(
+          "color/space::to_straight: unsupported color space",
+        )
+    }
+  }
+}
+
+///|
+#graft.monomorph
+fn[S] triple_to_linear(c0 : Double, c1 : Double, c2 : Double) -> (
+  Double,
+  Double,
+  Double,
+) {
+  #inline match S {
+    @model.LinearRgb => (c0, c1, c2)
+    @model.Srgb => @model.srgb_to_linear_triple(c0, c1, c2)
+    @model.Oklab => @color.oklab_to_linear_rgb(c0, c1, c2)
+    @model.Oklch => @model.oklch_to_linear_triple(c0, c1, c2)
+    @model.Hsl => @model.hsl_to_linear_triple(c0, c1, c2)
+    @model.Lab => @model.lab_to_linear_triple(c0, c1, c2)
+    @model.DisplayP3 => @model.p3_to_linear_triple(c0, c1, c2)
+    @model.Xyz => @model.xyz_to_linear_srgb(c0, c1, c2)
+    _ => @graft.compile_error!("color/space: unsupported source color space")
+  }
+}
+
+///|
+#graft.monomorph
+fn[S] linear_to_triple(r : Double, g : Double, b : Double) -> (
+  Double,
+  Double,
+  Double,
+) {
+  #inline match S {
+    @model.LinearRgb => (r, g, b)
+    @model.Srgb => @model.linear_to_srgb_triple(r, g, b)
+    @model.Oklab => @color.linear_rgb_to_oklab(r, g, b)
+    @model.Oklch => @model.linear_to_oklch_triple(r, g, b)
+    @model.Hsl => @model.linear_to_hsl_triple(r, g, b)
+    @model.Lab => @model.linear_to_lab_triple(r, g, b)
+    @model.DisplayP3 => @model.linear_to_p3_triple(r, g, b)
+    @model.Xyz => @model.linear_srgb_to_xyz(r, g, b)
+    _ =>
+      @graft.compile_error!("color/space: unsupported destination color space")
+  }
+}
+
+///|
+#graft.monomorph
+fn[Src, Dst] convert_straight(
+  c : @model.TypedColor[Src, @model.Straight],
+) -> @model.TypedColor[Dst, @model.Straight] {
+  #inline match (Src, Dst) {
+    (@model.Srgb, @model.Srgb) => c
+    (@model.LinearRgb, @model.LinearRgb) => c
+    (@model.Oklab, @model.Oklab) => c
+    (@model.Oklch, @model.Oklch) => c
+    (@model.Hsl, @model.Hsl) => c
+    (@model.Lab, @model.Lab) => c
+    (@model.DisplayP3, @model.DisplayP3) => c
+    (@model.Xyz, @model.Xyz) => c
+    (@model.Oklab, @model.Oklch) => {
+      let (l, ch, h) = @model.oklab_to_oklch_triple(c.c0, c.c1, c.c2)
+      @model.TypedColor::from_channels(l, ch, h, c.a)
+    }
+    (@model.Oklch, @model.Oklab) => {
+      let (l, oa, ob) = @model.oklch_to_oklab_triple(c.c0, c.c1, c.c2)
+      @model.TypedColor::from_channels(l, oa, ob, c.a)
+    }
+    (@model.Srgb, @model.LinearRgb) => {
+      let (lr, lg, lb) = @model.srgb_to_linear_triple(c.c0, c.c1, c.c2)
+      @model.TypedColor::from_channels(lr, lg, lb, c.a)
+    }
+    (@model.LinearRgb, @model.Srgb) => {
+      let (sr, sg, sb) = @model.linear_to_srgb_triple(c.c0, c.c1, c.c2)
+      @model.TypedColor::from_channels(sr, sg, sb, c.a)
+    }
+    (@model.Srgb, @model.Hsl) => {
+      let (h, s, l) = @model.srgb_to_hsl_triple(c.c0, c.c1, c.c2)
+      @model.TypedColor::from_channels(h, s, l, c.a)
+    }
+    (@model.Hsl, @model.Srgb) => {
+      let (sr, sg, sb) = @model.hsl_to_srgb_triple(c.c0, c.c1, c.c2)
+      @model.TypedColor::from_channels(sr, sg, sb, c.a)
+    }
+    (@model.Lab, @model.Xyz) => {
+      let (x, y, z) = @model.lab_to_xyz_triple(c.c0, c.c1, c.c2)
+      @model.TypedColor::from_channels(x, y, z, c.a)
+    }
+    (@model.Xyz, @model.Lab) => {
+      let (l, oa, ob) = @model.xyz_to_lab_triple(c.c0, c.c1, c.c2)
+      @model.TypedColor::from_channels(l, oa, ob, c.a)
+    }
+    (@model.LinearRgb, @model.Xyz) => {
+      let (x, y, z) = @model.linear_srgb_to_xyz(c.c0, c.c1, c.c2)
+      @model.TypedColor::from_channels(x, y, z, c.a)
+    }
+    (@model.Xyz, @model.LinearRgb) => {
+      let (lr, lg, lb) = @model.xyz_to_linear_srgb(c.c0, c.c1, c.c2)
+      @model.TypedColor::from_channels(lr, lg, lb, c.a)
+    }
+    (@model.DisplayP3, @model.Xyz) => {
+      let (x, y, z) = @model.linear_p3_to_xyz(
+        @model.srgb_decode_unclamped(c.c0),
+        @model.srgb_decode_unclamped(c.c1),
+        @model.srgb_decode_unclamped(c.c2),
+      )
+      @model.TypedColor::from_channels(x, y, z, c.a)
+    }
+    (@model.Xyz, @model.DisplayP3) => {
+      let (pr, pg, pb) = @model.xyz_to_linear_p3(c.c0, c.c1, c.c2)
+      let (sr, sg, sb) = @model.linear_to_srgb_triple(pr, pg, pb)
+      @model.TypedColor::from_channels(sr, sg, sb, c.a)
+    }
+    (_, _) => {
+      let (lr, lg, lb) = triple_to_linear[Src](c.c0, c.c1, c.c2)
+      let (d0, d1, d2) = linear_to_triple[Dst](lr, lg, lb)
+      @model.TypedColor::from_channels(d0, d1, d2, c.a)
+    }
+  }
+}
+
+///|
+/// Compile-time specialized color space conversion preserving the
+/// `Alpha` state (`Straight` or `Premul`).
+///
+/// Same-space conversions collapse to a compile-time no-op; `Oklab <-> Oklch`
+/// converts directly in polar coordinates without round-tripping through linear RGB;
+/// `Premul` colors un-premultiply before non-linear transforms and re-premultiply.
+#graft.monomorph
+pub fn[Src, Dst, A] convert(
+  c : @model.TypedColor[Src, A],
+) -> @model.TypedColor[Dst, A] {
+  #inline match A {
+    @model.Straight => convert_straight[Src, Dst](c)
+    @model.Premul =>
+      to_premul[Dst](convert_straight[Src, Dst](to_straight[Src](c)))
+    _ =>
+      @graft.compile_error!(
+        "color/space::convert: alpha state must be Straight or Premul",
+      )
+  }
+}
+
+///|
+/// Physically accurate Porter-Duff `SrcOver` compositing (`fg` over `bg`).
+///
+/// Constrained at the type level exclusively to **`LinearRgb` + `Premul`**,
+/// making gamma-space compositing or un-premultiplied alpha blending a
+/// compile-time type error.
+#inline
+pub fn blend_over(
+  fg : @model.TypedColor[@model.LinearRgb, @model.Premul],
+  bg : @model.TypedColor[@model.LinearRgb, @model.Premul],
+) -> @model.TypedColor[@model.LinearRgb, @model.Premul] {
+  let inv_a = 1.0 - clamp01(fg.a)
+  @model.TypedColor::from_channels(
+    fg.c0 + bg.c0 * inv_a,
+    fg.c1 + bg.c1 * inv_a,
+    fg.c2 + bg.c2 * inv_a,
+    clamp01(fg.a + bg.a * inv_a),
+  )
+}
+
+///|
+fn interpolate_hue_deg(
+  h0 : Double,
+  h1 : Double,
+  u : Double,
+  hue : @color.HueInterpolation,
+) -> Double {
+  let mut delta = h1 - h0
+  match hue {
+    @color.HueInterpolation::Shorter =>
+      if delta > 180.0 {
+        delta -= 360.0
+      } else if delta < -180.0 {
+        delta += 360.0
+      }
+    @color.HueInterpolation::Longer =>
+      if delta > 0.0 && delta < 180.0 {
+        delta -= 360.0
+      } else if delta > -180.0 && delta <= 0.0 {
+        delta += 360.0
+      }
+    @color.HueInterpolation::Increasing => if delta < 0.0 { delta += 360.0 }
+    @color.HueInterpolation::Decreasing => if delta > 0.0 { delta -= 360.0 }
+  }
+  @model.norm_hue(h0 + delta * u)
+}
+
+///|
+#doc(hidden)
+pub fn mix_oklch_straight(
+  s0 : @model.TypedColor[@model.Oklch, @model.Straight],
+  s1 : @model.TypedColor[@model.Oklch, @model.Straight],
+  t : Double,
+  hue : @color.HueInterpolation,
+) -> @model.TypedColor[@model.Oklch, @model.Straight] {
+  let u = clamp01(t)
+  let a0 = clamp01(s0.a)
+  let a1 = clamp01(s1.a)
+  let a = a0 + (a1 - a0) * u
+  if a <= 0.0 {
+    return @model.TypedColor::from_channels(0.0, 0.0, 0.0, 0.0)
+  }
+  let l = (s0.c0 * a0 + (s1.c0 * a1 - s0.c0 * a0) * u) / a
+  let ch = (s0.c1 * a0 + (s1.c1 * a1 - s0.c1 * a0) * u) / a
+  let h0 = @model.norm_hue(s0.c2)
+  let h1 = @model.norm_hue(s1.c2)
+  let powerless0 = a0 <= 0.0 || s0.c1 < 0.0001
+  let powerless1 = a1 <= 0.0 || s1.c1 < 0.0001
+  let h = if powerless0 && powerless1 {
+    0.0
+  } else if powerless0 {
+    h1
+  } else if powerless1 { h0 } else { interpolate_hue_deg(h0, h1, u, hue) }
+  @model.TypedColor::from_channels(l, ch, h, a)
+}
+
+///|
+#doc(hidden)
+pub fn mix_hsl_straight(
+  s0 : @model.TypedColor[@model.Hsl, @model.Straight],
+  s1 : @model.TypedColor[@model.Hsl, @model.Straight],
+  t : Double,
+  hue : @color.HueInterpolation,
+) -> @model.TypedColor[@model.Hsl, @model.Straight] {
+  let u = clamp01(t)
+  let a0 = clamp01(s0.a)
+  let a1 = clamp01(s1.a)
+  let a = a0 + (a1 - a0) * u
+  if a <= 0.0 {
+    return @model.TypedColor::from_channels(0.0, 0.0, 0.0, 0.0)
+  }
+  let s = (s0.c1 * a0 + (s1.c1 * a1 - s0.c1 * a0) * u) / a
+  let l = (s0.c2 * a0 + (s1.c2 * a1 - s0.c2 * a0) * u) / a
+  let h0 = @model.norm_hue(s0.c0)
+  let h1 = @model.norm_hue(s1.c0)
+  let powerless0 = a0 <= 0.0 ||
+    s0.c1 < 0.0001 ||
+    s0.c2 <= 0.0001 ||
+    s0.c2 >= 0.9999
+  let powerless1 = a1 <= 0.0 ||
+    s1.c1 < 0.0001 ||
+    s1.c2 <= 0.0001 ||
+    s1.c2 >= 0.9999
+  let h = if powerless0 && powerless1 {
+    0.0
+  } else if powerless0 {
+    h1
+  } else if powerless1 { h0 } else { interpolate_hue_deg(h0, h1, u, hue) }
+  @model.TypedColor::from_channels(h, s, l, a)
+}
+
+///|
+#doc(hidden)
+pub fn[S] lerp_cartesian_premul(
+  c0 : @model.TypedColor[S, @model.Premul],
+  c1 : @model.TypedColor[S, @model.Premul],
+  t : Double,
+) -> @model.TypedColor[S, @model.Premul] {
+  let u = clamp01(t)
+  @model.TypedColor::from_channels(
+    c0.c0 + (c1.c0 - c0.c0) * u,
+    c0.c1 + (c1.c1 - c0.c1) * u,
+    c0.c2 + (c1.c2 - c0.c2) * u,
+    clamp01(c0.a + (c1.a - c0.a) * u),
+  )
+}
+
+///|
+#doc(hidden)
+pub fn[S] lerp_cartesian_straight(
+  c0 : @model.TypedColor[S, @model.Straight],
+  c1 : @model.TypedColor[S, @model.Straight],
+  t : Double,
+) -> @model.TypedColor[S, @model.Straight] {
+  let u = clamp01(t)
+  let a0 = clamp01(c0.a)
+  let a1 = clamp01(c1.a)
+  let a = clamp01(a0 + (a1 - a0) * u)
+  if a <= 0.0 {
+    @model.TypedColor::from_channels(0.0, 0.0, 0.0, 0.0)
+  } else {
+    @model.TypedColor::from_channels(
+      (c0.c0 * a0 + (c1.c0 * a1 - c0.c0 * a0) * u) / a,
+      (c0.c1 * a0 + (c1.c1 * a1 - c0.c1 * a0) * u) / a,
+      (c0.c2 * a0 + (c1.c2 * a1 - c0.c2 * a0) * u) / a,
+      a,
+    )
+  }
+}
+
+///|
+#doc(hidden)
+pub fn relative_luminance_linear(
+  lin : @model.TypedColor[@model.LinearRgb, @model.Straight],
+) -> Double {
+  0.2126 * clamp01(lin.c0) + 0.7152 * clamp01(lin.c1) + 0.0722 * clamp01(lin.c2)
+}
+
+///|
+#doc(hidden)
+pub fn wcag_contrast_from_lums(l1 : Double, l2 : Double) -> Double {
+  let hi = if l1 > l2 { l1 } else { l2 }
+  let lo = if l1 < l2 { l1 } else { l2 }
+  (hi + 0.05) / (lo + 0.05)
+}
+
+///|
+#doc(hidden)
+pub fn srgb8_to_srgb_typed(
+  c : @color.Color,
+) -> @model.TypedColor[@model.Srgb, @model.Straight] {
+  @model.TypedColor::from_channels(
+    c.r.to_double() / 255.0,
+    c.g.to_double() / 255.0,
+    c.b.to_double() / 255.0,
+    c.a.to_double() / 255.0,
+  )
+}
+
+///|
+#doc(hidden)
+pub fn to_srgb8_from_linear(
+  lin : @model.TypedColor[@model.LinearRgb, @model.Straight],
+) -> @color.Color {
+  if @color.is_in_srgb_gamut(lin.c0, lin.c1, lin.c2) {
+    @color.Color::from_linear_rgba(
+      { r: lin.c0, g: lin.c1, b: lin.c2, a: lin.a, },
+    )
+  } else {
+    let (l, ch, h) = @model.linear_to_oklch_triple(lin.c0, lin.c1, lin.c2)
+    @color.Color::from_oklch_gamut_mapped(l, ch, h, a=lin.a)
+  }
+}
+
+///|
+/// Interpolation between two colors in the same space `S`
+/// and alpha state `A` (`t` clamped to `[0, 1]`, NaN -> `0.0`).
+///
+/// Polar `Oklch` and cylindrical `Hsl` automatically interpolate shortest-arc
+/// hue angles across `0°/360°` while keeping hue stable when fading to
+/// transparent or achromatic endpoints. For Cartesian spaces, `Premul`
+/// interpolates directly and `Straight` interpolates via premultiplied alpha
+/// to avoid dark fringes when fading to transparent.
+#graft.monomorph
+pub fn[S, A] lerp(
+  c0 : @model.TypedColor[S, A],
+  c1 : @model.TypedColor[S, A],
+  t : Double,
+) -> @model.TypedColor[S, A] {
+  #inline match S {
+    @model.Oklch =>
+      mix_oklch[A](c0, c1, t, hue=@color.HueInterpolation::Shorter)
+    @model.Hsl =>
+      #inline match A {
+        @model.Straight =>
+          mix_hsl_straight(c0, c1, t, @color.HueInterpolation::Shorter)
+        @model.Premul =>
+          to_premul[@model.Hsl](
+            mix_hsl_straight(
+              to_straight[@model.Hsl](c0),
+              to_straight[@model.Hsl](c1),
+              t,
+              @color.HueInterpolation::Shorter,
+            ),
+          )
+        _ =>
+          @graft.compile_error!(
+            "color/space::lerp: alpha state must be Straight or Premul",
+          )
+      }
+    @model.Srgb =>
+      #inline match A {
+        @model.Premul => lerp_cartesian_premul(c0, c1, t)
+        @model.Straight => lerp_cartesian_straight(c0, c1, t)
+        _ =>
+          @graft.compile_error!(
+            "color/space::lerp: alpha state must be Straight or Premul",
+          )
+      }
+    @model.LinearRgb =>
+      #inline match A {
+        @model.Premul => lerp_cartesian_premul(c0, c1, t)
+        @model.Straight => lerp_cartesian_straight(c0, c1, t)
+        _ =>
+          @graft.compile_error!(
+            "color/space::lerp: alpha state must be Straight or Premul",
+          )
+      }
+    @model.Oklab =>
+      #inline match A {
+        @model.Premul => lerp_cartesian_premul(c0, c1, t)
+        @model.Straight => lerp_cartesian_straight(c0, c1, t)
+        _ =>
+          @graft.compile_error!(
+            "color/space::lerp: alpha state must be Straight or Premul",
+          )
+      }
+    @model.Lab =>
+      #inline match A {
+        @model.Premul => lerp_cartesian_premul(c0, c1, t)
+        @model.Straight => lerp_cartesian_straight(c0, c1, t)
+        _ =>
+          @graft.compile_error!(
+            "color/space::lerp: alpha state must be Straight or Premul",
+          )
+      }
+    @model.DisplayP3 =>
+      #inline match A {
+        @model.Premul => lerp_cartesian_premul(c0, c1, t)
+        @model.Straight => lerp_cartesian_straight(c0, c1, t)
+        _ =>
+          @graft.compile_error!(
+            "color/space::lerp: alpha state must be Straight or Premul",
+          )
+      }
+    @model.Xyz =>
+      #inline match A {
+        @model.Premul => lerp_cartesian_premul(c0, c1, t)
+        @model.Straight => lerp_cartesian_straight(c0, c1, t)
+        _ =>
+          @graft.compile_error!(
+            "color/space::lerp: alpha state must be Straight or Premul",
+          )
+      }
+    _ => @graft.compile_error!("color/space::lerp: unsupported color space")
+  }
+}
+
+///|
+/// Perceptual polar OKLCH interpolation with configurable hue direction (`Shorter`,
+/// `Longer`, `Increasing`, `Decreasing`) and exact alpha-state preservation.
+#graft.monomorph
+pub fn[A] mix_oklch(
+  c0 : @model.TypedColor[@model.Oklch, A],
+  c1 : @model.TypedColor[@model.Oklch, A],
+  t : Double,
+  hue~ : @color.HueInterpolation = @color.HueInterpolation::Shorter,
+) -> @model.TypedColor[@model.Oklch, A] {
+  #inline match A {
+    @model.Straight => mix_oklch_straight(c0, c1, t, hue)
+    @model.Premul =>
+      to_premul[@model.Oklch](
+        mix_oklch_straight(
+          to_straight[@model.Oklch](c0),
+          to_straight[@model.Oklch](c1),
+          t,
+          hue,
+        ),
+      )
+    _ =>
+      @graft.compile_error!(
+        "color/space::mix_oklch: alpha state must be Straight or Premul",
+      )
+  }
+}
+
+///|
+/// Computes exact full-precision WCAG 2.1 relative luminance for any `TypedColor[S, A]`.
+#graft.monomorph
+pub fn[S, A] relative_luminance(c : @model.TypedColor[S, A]) -> Double {
+  #inline match A {
+    @model.Straight =>
+      relative_luminance_linear(convert_straight[S, @model.LinearRgb](c))
+    @model.Premul =>
+      relative_luminance_linear(
+        convert_straight[S, @model.LinearRgb](to_straight[S](c)),
+      )
+    _ =>
+      @graft.compile_error!(
+        "color/space::relative_luminance: alpha state must be Straight or Premul",
+      )
+  }
+}
+
+///|
+/// Computes exact full-precision WCAG 2.1 contrast ratio (`1.0` .. `21.0`) between
+/// any two `TypedColor` values (even across different color spaces or alpha states).
+#graft.monomorph
+pub fn[S1, A1, S2, A2] contrast_ratio(
+  fg : @model.TypedColor[S1, A1],
+  bg : @model.TypedColor[S2, A2],
+) -> Double {
+  wcag_contrast_from_lums(
+    relative_luminance[S1, A1](fg),
+    relative_luminance[S2, A2](bg),
+  )
+}
+
+///|
+/// Lifts an 8-bit sRGB `@color.Color` into any `TypedColor[S, Straight]`.
+#graft.monomorph
+pub fn[S] from_srgb8(
+  c : @color.Color,
+) -> @model.TypedColor[S, @model.Straight] {
+  convert_straight[@model.Srgb, S](srgb8_to_srgb_typed(c))
+}
+
+///|
+/// Quantizes any `TypedColor[S, A]` into an 8-bit sRGB `@color.Color`, applying
+/// CSS Color 4 OKLCH gamut mapping when linear-RGB falls outside `[0, 1]^3`.
+#graft.monomorph
+pub fn[S, A] to_srgb8(c : @model.TypedColor[S, A]) -> @color.Color {
+  #inline match A {
+    @model.Straight =>
+      to_srgb8_from_linear(convert_straight[S, @model.LinearRgb](c))
+    @model.Premul =>
+      to_srgb8_from_linear(
+        convert_straight[S, @model.LinearRgb](to_straight[S](c)),
+      )
+    _ =>
+      @graft.compile_error!(
+        "color/space::to_srgb8: alpha state must be Straight or Premul",
+      )
+  }
+}
+
+///|
+/// Lifts any built-in or user-defined `S : @model.ColorSpace` associated
+/// channel payload (`S::Channels`) into a `TypedColor[LinearRgb, Straight]`.
+#graft.monomorph
+pub fn[S : @model.ColorSpace] from_space_channels(
+  space : S,
+  ch : S::Channels,
+  a~ : Double = 1.0,
+) -> @model.TypedColor[@model.LinearRgb, @model.Straight] {
+  let (r, g, b) = @model.channels_to_linear(space, ch)
+  linear_rgb(r, g, b, a~)
+}
+
+///|
+/// Projects a `TypedColor[LinearRgb, Straight]` into any built-in or
+/// user-defined `S : @model.ColorSpace`'s associated `S::Channels` payload.
+#graft.monomorph
+pub fn[S : @model.ColorSpace] to_space_channels(
+  space : S,
+  c : @model.TypedColor[@model.LinearRgb, @model.Straight],
+) -> S::Channels {
+  @model.channels_from_linear(space, c.c0, c.c1, c.c2)
+}
+
+///|
+/// Compile-time linear-light classification evaluated via the `IsLinear[S]` Match Type.
+#graft.monomorph
+pub fn[S] is_linear_space() -> Bool {
+  #inline match IsLinear[S] {
+    true => true
+    false => false
+  }
+}
+
+///|
+/// Compile-time space-checked blend driven by the `BlendResult[S1, S2]` Match Type.
+///
+/// Same-space colors blend directly; passing mismatched color
+/// spaces (e.g., `Srgb` + `Oklab`) fails at compile time via `CompileError`
+/// until converted to a shared space.
+#graft.monomorph
+pub fn[S1, S2, A] blend_checked(
+  c0 : @model.TypedColor[S1, A],
+  c1 : @model.TypedColor[S2, A],
+  t : Double,
+) -> @model.TypedColor[BlendResult[S1, S2], A] {
+  #inline match (S1, S2) {
+    (@model.Srgb, @model.Srgb) => lerp[@model.Srgb, A](c0, c1, t)
+    (@model.LinearRgb, @model.LinearRgb) => lerp[@model.LinearRgb, A](c0, c1, t)
+    (@model.Oklab, @model.Oklab) => lerp[@model.Oklab, A](c0, c1, t)
+    (@model.Oklch, @model.Oklch) => lerp[@model.Oklch, A](c0, c1, t)
+    (@model.Hsl, @model.Hsl) => lerp[@model.Hsl, A](c0, c1, t)
+    (@model.Lab, @model.Lab) => lerp[@model.Lab, A](c0, c1, t)
+    (@model.DisplayP3, @model.DisplayP3) => lerp[@model.DisplayP3, A](c0, c1, t)
+    (@model.Xyz, @model.Xyz) => lerp[@model.Xyz, A](c0, c1, t)
+    (_, _) =>
+      @graft.compile_error!(
+        "color/space::blend_checked: mismatched color spaces — convert to a common space first",
+      )
+  }
+}
+
+///|
+/// Compile-time conversion strategy label evaluated via the `ConvertPath[From, To]`
+/// Match Type (lowers directly to a static string literal with zero runtime cost).
+#graft.monomorph
+pub fn[From, To] convert_path_name() -> String {
+  @tuple.label_name[ConvertPath[From, To]]()
+}
+
+///|
+/// Compile-time gamut envelope label evaluated via the `SpaceGamut[S]` Match Type.
+#graft.monomorph
+pub fn[S] gamut_label() -> String {
+  #inline match SpaceGamut[S] {
+    @model.SrgbGamut => "srgb"
+    @model.DisplayP3Gamut => "display-p3"
+    @model.UnboundedGamut => "unbounded"
+    _ =>
+      @graft.compile_error!("color/space::gamut_label: unsupported color space")
+  }
+}
+
+///|
+/// Compile-time space name query via `#graft.monomorph` + `#inline match`.
+#graft.monomorph
+pub fn[S] space_label() -> String {
+  #inline match S {
+    @model.Srgb => "srgb"
+    @model.LinearRgb => "linear-rgb"
+    @model.Oklab => "oklab"
+    @model.Oklch => "oklch"
+    @model.Hsl => "hsl"
+    @model.Lab => "lab"
+    @model.DisplayP3 => "display-p3"
+    @model.Xyz => "xyz-d65"
+    _ =>
+      @graft.compile_error!("color/space::space_label: unsupported color space")
+  }
+}

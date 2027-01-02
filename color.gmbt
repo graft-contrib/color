@@ -1,0 +1,400 @@
+///|
+const BYTE_MAX : Int32 = 255
+
+///|
+const BYTE_MAX_F : Double = 255.0
+
+///|
+const PREMUL_ROUND_BIAS : Int32 = 127
+
+// Compile-time validated Björn Ottosson OKLab 3x3 conversion matrices.
+const OklabMats = @color_gen.mat3_transform! {
+  @oklab;
+}
+
+///|
+/// Straight (non-premultiplied) sRGB RGBA8 color.
+#derive(Debug, Eq)
+pub(all) struct Color {
+  r : Byte
+  g : Byte
+  b : Byte
+  a : Byte
+}
+
+///|
+/// Interpolation color space used for blending and gradient stops.
+#derive(Debug, Eq)
+pub(all) enum ColorSpace {
+  Srgb
+  LinearSrgb
+  Oklab
+}
+
+///|
+fn clamp_byte(v : Int32) -> Byte {
+  if v <= 0 {
+    b'\x00'
+  } else if v >= BYTE_MAX { b'\xFF' } else { v.to_byte() }
+}
+
+///|
+fn clamp01(v : Double) -> Double {
+  // Use `!(v > 0.0)` so NaN clamps deterministically to 0.0.
+  if !(v > 0.0) {
+    0.0
+  } else if v >= 1.0 { 1.0 } else { v }
+}
+
+///|
+fn unit_to_byte(v : Double) -> Byte {
+  let c = clamp01(v)
+  clamp_byte((c * BYTE_MAX_F + 0.5).floor().to_int())
+}
+
+///|
+#inline
+fn premul_lerp_triple(
+  c0 : (Double, Double, Double),
+  a0 : Double,
+  c1 : (Double, Double, Double),
+  a1 : Double,
+  u : Double,
+  out_a : Double,
+) -> (Double, Double, Double) {
+  let (x0, y0, z0) = c0
+  let (x1, y1, z1) = c1
+  (
+    (x0 * a0 + (x1 * a1 - x0 * a0) * u) / out_a,
+    (y0 * a0 + (y1 * a1 - y0 * a0) * u) / out_a,
+    (z0 * a0 + (z1 * a1 - z0 * a0) * u) / out_a,
+  )
+}
+
+///|
+/// Constructs a color from 0..255 RGBA channels (clamped).
+pub fn Color::rgba(r : Int32, g : Int32, b : Int32, a : Int32) -> Color {
+  { r: clamp_byte(r), g: clamp_byte(g), b: clamp_byte(b), a: clamp_byte(a), }
+}
+
+///|
+/// Constructs an opaque color from 0..255 RGB channels (clamped).
+pub fn Color::rgb(r : Int32, g : Int32, b : Int32) -> Color {
+  Color::rgba(r, g, b, BYTE_MAX)
+}
+
+///|
+pub fn Color::transparent() -> Color {
+  { r: b'\x00', g: b'\x00', b: b'\x00', a: b'\x00', }
+}
+
+///|
+pub fn Color::black() -> Color {
+  { r: b'\x00', g: b'\x00', b: b'\x00', a: b'\xFF', }
+}
+
+///|
+pub fn Color::white() -> Color {
+  { r: b'\xFF', g: b'\xFF', b: b'\xFF', a: b'\xFF', }
+}
+
+///|
+/// Constructs an opaque color from a `0xRRGGBB` integer.
+pub fn Color::from_hex_rgb(hex : UInt32) -> Color {
+  let r = ((hex >> 16) & 0xFFU).reinterpret_as_int()
+  let g = ((hex >> 8) & 0xFFU).reinterpret_as_int()
+  let b = (hex & 0xFFU).reinterpret_as_int()
+  Color::rgb(r, g, b)
+}
+
+///|
+/// Constructs a color from a `0xRRGGBBAA` integer.
+pub fn Color::from_hex_rgba(hex : UInt32) -> Color {
+  let r = ((hex >> 24) & 0xFFU).reinterpret_as_int()
+  let g = ((hex >> 16) & 0xFFU).reinterpret_as_int()
+  let b = ((hex >> 8) & 0xFFU).reinterpret_as_int()
+  let a = (hex & 0xFFU).reinterpret_as_int()
+  Color::rgba(r, g, b, a)
+}
+
+///|
+/// Converts an sRGB channel in `[0, 1]` to linear light.
+pub fn srgb_to_linear(x : Double) -> Double {
+  let c = clamp01(x)
+  if c <= 0.04045 { c / 12.92 } else { @math.pow((c + 0.055) / 1.055, 2.4) }
+}
+
+///|
+/// Converts a linear-light channel in `[0, 1]` to sRGB.
+pub fn linear_to_srgb(x : Double) -> Double {
+  let c = clamp01(x)
+  if c <= 0.0031308 {
+    12.92 * c
+  } else {
+    1.055 * @math.pow(c, 1.0 / 2.4) - 0.055
+  }
+}
+
+///|
+/// Converts linear sRGB `(r, g, b)` to OKLab `(L, a, b)`.
+pub fn linear_rgb_to_oklab(r : Double, g : Double, b : Double) -> (
+  Double,
+  Double,
+  Double,
+) {
+  let (l, m, s) = linear_srgb_to_lms(r, g, b)
+  lms_to_oklab(@math.cbrt(l), @math.cbrt(m), @math.cbrt(s))
+}
+
+///|
+/// Converts OKLab `(L, a, b)` to linear sRGB `(r, g, b)`.
+pub fn oklab_to_linear_rgb(l : Double, oa : Double, ob : Double) -> (
+  Double,
+  Double,
+  Double,
+) {
+  let (l_, m_, s_) = oklab_to_lms_cbrt(l, oa, ob)
+  lms_to_linear_srgb(l_ * l_ * l_, m_ * m_ * m_, s_ * s_ * s_)
+}
+
+///|
+/// Constructs a color from OKLab coordinates (`l` in `[0, 1]`, `a_ch`, `b_ch`, `a` in `[0, 1]`).
+pub fn Color::from_oklab(
+  l : Double,
+  a_ch : Double,
+  b_ch : Double,
+  a~ : Double = 1.0,
+) -> Color {
+  let (lr, lg, lb) = oklab_to_linear_rgb(l, a_ch, b_ch)
+  {
+    r: lr |> linear_to_srgb |> unit_to_byte,
+    g: lg |> linear_to_srgb |> unit_to_byte,
+    b: lb |> linear_to_srgb |> unit_to_byte,
+    a: unit_to_byte(a),
+  }
+}
+
+///|
+/// Constructs a color from OKLCH coordinates (`l` in `[0, 1]`, `c >= 0`, `h_deg` in degrees, `a` in `[0, 1]`).
+pub fn Color::from_oklch(
+  l : Double,
+  c : Double,
+  h_deg : Double,
+  a~ : Double = 1.0,
+) -> Color {
+  let h_rad = h_deg * (@math.PI / 180.0)
+  let oa = c * @math.cos(h_rad)
+  let ob = c * @math.sin(h_rad)
+  Color::from_oklab(l, oa, ob, a~)
+}
+
+///|
+/// Converts this color to OKLab `(L, a, b)`.
+pub fn Color::to_oklab(self : Color) -> (Double, Double, Double) {
+  let r = srgb_to_linear(self.r.to_double() / BYTE_MAX_F)
+  let g = srgb_to_linear(self.g.to_double() / BYTE_MAX_F)
+  let b = srgb_to_linear(self.b.to_double() / BYTE_MAX_F)
+  linear_rgb_to_oklab(r, g, b)
+}
+
+///|
+/// Converts this color to OKLCH `(L, C, h_deg)` with `h_deg` normalized to `[0, 360)`.
+pub fn Color::to_oklch(self : Color) -> (Double, Double, Double) {
+  let (l, oa, ob) = self.to_oklab()
+  let c = @math.pow(oa * oa + ob * ob, 0.5)
+  let mut h = @math.atan2(ob, oa) * (180.0 / @math.PI)
+  if h < 0.0 {
+    h += 360.0
+  }
+  (l, c, h)
+}
+
+///|
+/// Returns a copy with alpha replaced by `alpha` in `[0, 1]`.
+pub fn Color::with_alpha(self : Color, alpha : Double) -> Color {
+  { r: self.r, g: self.g, b: self.b, a: unit_to_byte(alpha), }
+}
+
+///|
+pub fn Color::is_transparent(self : Color) -> Bool {
+  self.a == b'\x00'
+}
+
+///|
+/// Converts to premultiplied `0xAARRGGBB` (e.g. `WL_SHM_FORMAT_ARGB8888`).
+pub fn Color::to_premul_argb32(self : Color) -> UInt32 {
+  let a = self.a.to_int()
+  let r = (self.r.to_int() * a + PREMUL_ROUND_BIAS) / BYTE_MAX
+  let g = (self.g.to_int() * a + PREMUL_ROUND_BIAS) / BYTE_MAX
+  let b = (self.b.to_int() * a + PREMUL_ROUND_BIAS) / BYTE_MAX
+  (a.reinterpret_as_uint() << 24) | (r.reinterpret_as_uint() << 16) |
+    (g.reinterpret_as_uint() << 8) |
+    b.reinterpret_as_uint()
+}
+
+///|
+/// Linearly interpolates two colors in premultiplied alpha sRGB space
+/// (`t` clamped to `[0, 1]`, NaN -> `0.0`) so fading to transparent avoids dark fringes.
+pub fn Color::lerp(self : Color, other : Color, t : Double) -> Color {
+  let u = clamp01(t)
+  let a0 = self.a.to_double() / BYTE_MAX_F
+  let a1 = other.a.to_double() / BYTE_MAX_F
+  let a = a0 + (a1 - a0) * u
+  if a <= 0.0 {
+    return Color::transparent()
+  }
+  let (r, g, b) = premul_lerp_triple(
+    (self.r.to_double(), self.g.to_double(), self.b.to_double()),
+    a0,
+    (other.r.to_double(), other.g.to_double(), other.b.to_double()),
+    a1,
+    u,
+    a,
+  )
+  Color::rgba(
+    (r + 0.5).to_int(),
+    (g + 0.5).to_int(),
+    (b + 0.5).to_int(),
+    (a * BYTE_MAX_F + 0.5).to_int(),
+  )
+}
+
+///|
+/// Interpolates two colors in the specified `ColorSpace` with premultiplied alpha.
+pub fn Color::lerp_in(
+  self : Color,
+  other : Color,
+  t : Double,
+  space : ColorSpace,
+) -> Color {
+  match space {
+    Srgb => self.lerp(other, t)
+    LinearSrgb => {
+      let u = clamp01(t)
+      let a0 = self.a.to_double() / BYTE_MAX_F
+      let a1 = other.a.to_double() / BYTE_MAX_F
+      let a = a0 + (a1 - a0) * u
+      if a <= 0.0 {
+        return Color::transparent()
+      }
+      let (r, g, b) = premul_lerp_triple(
+        (
+          srgb_to_linear(self.r.to_double() / BYTE_MAX_F),
+          srgb_to_linear(self.g.to_double() / BYTE_MAX_F),
+          srgb_to_linear(self.b.to_double() / BYTE_MAX_F),
+        ),
+        a0,
+        (
+          srgb_to_linear(other.r.to_double() / BYTE_MAX_F),
+          srgb_to_linear(other.g.to_double() / BYTE_MAX_F),
+          srgb_to_linear(other.b.to_double() / BYTE_MAX_F),
+        ),
+        a1,
+        u,
+        a,
+      )
+      {
+        r: r |> linear_to_srgb |> unit_to_byte,
+        g: g |> linear_to_srgb |> unit_to_byte,
+        b: b |> linear_to_srgb |> unit_to_byte,
+        a: unit_to_byte(a),
+      }
+    }
+    Oklab => {
+      let u = clamp01(t)
+      let a0 = self.a.to_double() / BYTE_MAX_F
+      let a1 = other.a.to_double() / BYTE_MAX_F
+      let a = a0 + (a1 - a0) * u
+      if a <= 0.0 {
+        return Color::transparent()
+      }
+      let (l, oa, ob) = premul_lerp_triple(
+        self.to_oklab(),
+        a0,
+        other.to_oklab(),
+        a1,
+        u,
+        a,
+      )
+      Color::from_oklab(l, oa, ob, a~)
+    }
+  }
+}
+
+///|
+/// Composites straight sRGB `self` over `bg` using Porter-Duff `SrcOver`.
+pub fn Color::blend_over(self : Color, bg : Color) -> Color {
+  let sa = self.a.to_double() / BYTE_MAX_F
+  if sa >= 1.0 {
+    return self
+  }
+  if sa <= 0.0 {
+    return bg
+  }
+  let da = bg.a.to_double() / BYTE_MAX_F
+  let out_a = sa + da * (1.0 - sa)
+  if out_a <= 0.0 {
+    return Color::transparent()
+  }
+  let r = (self.r.to_double() * sa + bg.r.to_double() * da * (1.0 - sa)) / out_a
+  let g = (self.g.to_double() * sa + bg.g.to_double() * da * (1.0 - sa)) / out_a
+  let b = (self.b.to_double() * sa + bg.b.to_double() * da * (1.0 - sa)) / out_a
+  Color::rgba(
+    (r + 0.5).to_int(),
+    (g + 0.5).to_int(),
+    (b + 0.5).to_int(),
+    (out_a * BYTE_MAX_F + 0.5).to_int(),
+  )
+}
+
+///|
+/// Computes WCAG 2.1 relative luminance (`0.0` black .. `1.0` white) from sRGB.
+pub fn Color::relative_luminance(self : Color) -> Double {
+  let r = srgb_to_linear(self.r.to_double() / BYTE_MAX_F)
+  let g = srgb_to_linear(self.g.to_double() / BYTE_MAX_F)
+  let b = srgb_to_linear(self.b.to_double() / BYTE_MAX_F)
+  0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+
+///|
+/// Computes the WCAG 2.1 contrast ratio (`1.0` .. `21.0`) between two colors.
+pub fn Color::contrast_ratio(fg : Color, bg : Color) -> Double {
+  let l1 = fg.relative_luminance()
+  let l2 = bg.relative_luminance()
+  let hi = if l1 > l2 { l1 } else { l2 }
+  let lo = if l1 < l2 { l1 } else { l2 }
+  (hi + 0.05) / (lo + 0.05)
+}
+
+///|
+fn byte_to_hex(sb : StringBuilder, b : Byte) -> Unit {
+  let hex = "0123456789abcdef"
+  let v = b.to_int()
+  let hi : Int32 = (v >> 4) & 15
+  let lo : Int32 = v & 15
+  sb.write_char(hex[hi].to_int().unsafe_to_char())
+  sb.write_char(hex[lo].to_int().unsafe_to_char())
+}
+
+///|
+/// Formats this color as `#rrggbb` (lowercase, ignoring alpha).
+pub fn Color::to_hex_rgb(self : Color) -> String {
+  let sb = StringBuilder()
+  sb.write_char('#')
+  byte_to_hex(sb, self.r)
+  byte_to_hex(sb, self.g)
+  byte_to_hex(sb, self.b)
+  sb.to_string()
+}
+
+///|
+/// Formats this color as `#rrggbbaa` (lowercase).
+pub fn Color::to_hex_rgba(self : Color) -> String {
+  let sb = StringBuilder()
+  sb.write_char('#')
+  byte_to_hex(sb, self.r)
+  byte_to_hex(sb, self.g)
+  byte_to_hex(sb, self.b)
+  byte_to_hex(sb, self.a)
+  sb.to_string()
+}

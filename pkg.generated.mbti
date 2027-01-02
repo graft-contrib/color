@@ -1,0 +1,125 @@
+// Generated file, DON'T EDIT IT
+package "graft-contrib/color"
+
+import {
+  "moonbitlang/core/debug",
+}
+
+// Values
+pub fn ciede2000(Double, Double, Double, Double, Double, Double) -> Double
+
+pub fn is_in_srgb_gamut(Double, Double, Double) -> Bool
+
+pub fn linear_rgb_to_oklab(Double, Double, Double) -> (Double, Double, Double)
+
+pub fn linear_to_srgb(Double) -> Double
+
+pub fn oklab_to_linear_rgb(Double, Double, Double) -> (Double, Double, Double)
+
+pub fn srgb_to_linear(Double) -> Double
+
+// Errors
+
+// Types and methods
+#derive(Eq, @debug.Debug)
+pub(all) struct Color {
+  r : Byte
+  g : Byte
+  b : Byte
+  a : Byte
+}
+pub fn Color::apca_contrast(Self, Self) -> Double
+pub fn Color::black() -> Self
+pub fn Color::blend_over(Self, Self) -> Self
+pub fn Color::contrast_ratio(Self, Self) -> Double
+pub fn Color::darken(Self, Double) -> Self
+pub fn Color::delta_e_2000(Self, Self) -> Double
+pub fn Color::delta_e_oklab(Self, Self) -> Double
+pub fn Color::desaturate(Self, Double) -> Self
+pub fn Color::ensure_contrast(Self, Self, Double) -> Self
+pub fn Color::from_ansi16(Int32) -> Self
+pub fn Color::from_ansi256(Byte) -> Self
+pub fn Color::from_cie_lab(Double, Double, Double, a? : Double) -> Self
+pub fn Color::from_cie_lch(Double, Double, Double, a? : Double) -> Self
+pub fn Color::from_display_p3(Double, Double, Double, a? : Double) -> Self
+pub fn Color::from_hex_rgb(UInt32) -> Self
+pub fn Color::from_hex_rgba(UInt32) -> Self
+pub fn Color::from_hsl(Double, Double, Double, a? : Double) -> Self
+pub fn Color::from_hsv(Double, Double, Double, a? : Double) -> Self
+pub fn Color::from_hwb(Double, Double, Double, a? : Double) -> Self
+pub fn Color::from_linear_rgba(LinearRgba) -> Self
+pub fn Color::from_oklab(Double, Double, Double, a? : Double) -> Self
+pub fn Color::from_oklch(Double, Double, Double, a? : Double) -> Self
+pub fn Color::from_oklch_gamut_mapped(Double, Double, Double, a? : Double) -> Self
+pub fn Color::from_rec2020(Double, Double, Double, a? : Double) -> Self
+pub fn Color::from_xyz(Double, Double, Double, a? : Double) -> Self
+pub fn Color::grayscale(Self) -> Self
+pub fn Color::invert(Self) -> Self
+pub fn Color::is_transparent(Self) -> Bool
+pub fn Color::lerp(Self, Self, Double) -> Self
+pub fn Color::lerp_in(Self, Self, Double, ColorSpace) -> Self
+pub fn Color::lerp_oklch(Self, Self, Double, hue? : HueInterpolation) -> Self
+pub fn Color::lighten(Self, Double) -> Self
+pub fn Color::mix(Self, Self, Double, space? : ColorSpace) -> Self
+pub fn Color::parse_css(StringView) -> Self?
+pub fn Color::parse_hex(StringView) -> Self?
+pub fn Color::parse_x11(StringView) -> Self?
+pub fn Color::relative_luminance(Self) -> Double
+pub fn Color::rgb(Int32, Int32, Int32) -> Self
+pub fn Color::rgba(Int32, Int32, Int32, Int32) -> Self
+pub fn Color::rotate_hue(Self, Double) -> Self
+pub fn Color::saturate(Self, Double) -> Self
+pub fn Color::to_ansi16(Self) -> Int32
+pub fn Color::to_ansi256(Self) -> Byte
+pub fn Color::to_cie_lab(Self) -> (Double, Double, Double)
+pub fn Color::to_cie_lch(Self) -> (Double, Double, Double)
+pub fn Color::to_css_oklch(Self) -> String
+pub fn Color::to_css_rgb(Self) -> String
+pub fn Color::to_css_rgba(Self) -> String
+pub fn Color::to_display_p3(Self) -> (Double, Double, Double)
+pub fn Color::to_hex_rgb(Self) -> String
+pub fn Color::to_hex_rgba(Self) -> String
+pub fn Color::to_hsl(Self) -> (Double, Double, Double)
+pub fn Color::to_hsv(Self) -> (Double, Double, Double)
+pub fn Color::to_hwb(Self) -> (Double, Double, Double)
+pub fn Color::to_linear_rgba(Self) -> LinearRgba
+pub fn Color::to_nearest_palette(Self, Array[Self]) -> Int32?
+pub fn Color::to_oklab(Self) -> (Double, Double, Double)
+pub fn Color::to_oklch(Self) -> (Double, Double, Double)
+pub fn Color::to_premul_argb32(Self) -> UInt32
+pub fn Color::to_rec2020(Self) -> (Double, Double, Double)
+pub fn Color::to_u32_rgb(Self) -> UInt32
+pub fn Color::to_u32_rgba(Self) -> UInt32
+pub fn Color::to_xyz(Self) -> (Double, Double, Double)
+pub fn Color::transparent() -> Self
+pub fn Color::wcag_aa(Self, Self, large_text? : Bool) -> Bool
+pub fn Color::wcag_aaa(Self, Self, large_text? : Bool) -> Bool
+pub fn Color::white() -> Self
+pub fn Color::with_alpha(Self, Double) -> Self
+
+#derive(Eq, @debug.Debug)
+pub(all) enum ColorSpace {
+  Srgb
+  LinearSrgb
+  Oklab
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) enum HueInterpolation {
+  Shorter
+  Longer
+  Increasing
+  Decreasing
+}
+
+#derive(Eq, @debug.Debug)
+pub(all) struct LinearRgba {
+  r : Double
+  g : Double
+  b : Double
+  a : Double
+}
+
+// Type aliases
+
+// Traits

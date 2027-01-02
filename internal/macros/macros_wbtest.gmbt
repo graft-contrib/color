@@ -1,0 +1,137 @@
+///|
+fn run_decl(
+  f : (@elab.DeclCtx, @elab.DeclSite) -> @elab.DeclOut raise @elab.ElabFail,
+  name : String,
+  raw_body : String,
+) -> Result[(String, String), String] {
+  let ctx = @elab.DeclCtx::mock(pkg_name="graft-contrib/color")
+  let span = @elab.Span::new(Empty, 0, raw_body.length())
+  let site = @elab.DeclSite::ConstExpr(
+    macro_alias="color_gen",
+    name~,
+    const_name="_",
+    is_pub=false,
+    delim="{",
+    args=[],
+    raw_body~,
+    span~,
+  )
+  try {
+    let out = f(ctx, site)
+    match out {
+      Items(items~, detail~, ..) => Ok((items.render_debug(), detail))
+      Replace(q) => Ok((q.render_debug(), ""))
+    }
+  } catch {
+    @elab.ElabFail::Failed(d) => Err(d.message)
+    @elab.ElabFail::Postponed(_, _, _, reason) => Err("postponed: \{reason}")
+    @elab.ElabFail::PostponedType(_, _, reason) =>
+      Err("postponed type: \{reason}")
+    @elab.ElabFail::PostponedMeta(_, _, _, _, reason) =>
+      Err("postponed meta: \{reason}")
+    @elab.ElabFail::StaleHandle(msg) => Err("stale: \{msg}")
+  }
+}
+
+///|
+test "css_named_table generates lookup and rejects malformed or duplicate entries" {
+  let ok = run_decl(
+    elab_css_named_table,
+    "css_named_table",
+    "red = #ff0000;\ngray | grey = #808080;\nrebeccapurple = #663399;",
+  )
+  guard ok is Ok((code, _)) else { fail("expected Ok") }
+  assert_true(code.contains("\"red\" => Some(16711680U)"))
+  assert_true(code.contains("\"gray\" | \"grey\" => Some(8421504U)"))
+  assert_true(code.contains("\"rebeccapurple\" => Some(6697881U)"))
+
+  let bad_hex = run_decl(
+    elab_css_named_table,
+    "css_named_table",
+    "red = #ff00;",
+  )
+  guard bad_hex is Err(e1) else { fail("expected Err") }
+  assert_true(e1.contains("6-digit hex"))
+
+  let dup = run_decl(
+    elab_css_named_table,
+    "css_named_table",
+    "red = #ff0000; red = #ee0000;",
+  )
+  guard dup is Err(e2) else { fail("expected Err") }
+  assert_true(e2.contains("duplicate CSS color name"))
+
+  let bad_name = run_decl(
+    elab_css_named_table,
+    "css_named_table",
+    "Red = #ff0000;",
+  )
+  guard bad_name is Err(e3) else { fail("expected Err") }
+  assert_true(e3.contains("invalid CSS color name"))
+
+  let w3c_hex = run_decl(
+    elab_css_named_table,
+    "css_named_table",
+    "fn = lookup_css_named_vm; wrap = none; @w3c;",
+  )
+  guard w3c_hex is Ok((w3c_code, detail)) else { fail("expected Ok") }
+  assert_true(
+    w3c_code.contains("fn lookup_css_named_vm(name : String) -> UInt32?"),
+  )
+  assert_true(w3c_code.contains("\"rebeccapurple\" => Some(6697881U)"))
+  assert_true(detail.contains("148 names"))
+}
+
+///|
+test "mat3_transform generates inline dot products with zero elision and validates rows" {
+  let ok = run_decl(
+    elab_mat3_transform,
+    "mat3_transform",
+    "p3_to_xyz: 0.4865, 0.2656, 0.1982 | 0.2289, 0.6917, 0.0792 | 0.0, 0.0451, 1.0439",
+  )
+  guard ok is Ok((code, _)) else { fail("expected Ok") }
+  assert_true(code.contains("#inline"))
+  assert_true(code.contains("fn p3_to_xyz(x : Double, y : Double, z : Double)"))
+  assert_false(code.contains("0.0 * x"))
+  assert_true(code.contains("0.0451 * y + 1.0439 * z"))
+
+  let bad_rows = run_decl(
+    elab_mat3_transform,
+    "mat3_transform",
+    "broken: 1, 0, 0 | 0, 1, 0",
+  )
+  guard bad_rows is Err(e1) else { fail("expected Err") }
+  assert_true(e1.contains("expected 3 rows"))
+
+  let bad_num = run_decl(
+    elab_mat3_transform,
+    "mat3_transform",
+    "broken: 1, abc, 0 | 0, 1, 0 | 0, 0, 1",
+  )
+  guard bad_num is Err(e2) else { fail("expected Err") }
+  assert_true(e2.contains("invalid numeric literal"))
+}
+
+///|
+test "ansi_palette validates 16 hex entries and 6 monotonic cube levels" {
+  let ok = run_decl(
+    elab_ansi_palette,
+    "ansi_palette",
+    "ansi16: #000000, #800000, #008000, #808000, #000080, #800080, #008080, #C0C0C0, #808080, #FF0000, #00FF00, #FFFF00, #0000FF, #FF00FF, #00FFFF, #FFFFFF; cube: 0, 95, 135, 175, 215, 255;",
+  )
+  guard ok is Ok((code, _)) else { fail("expected Ok") }
+  assert_true(code.contains("let ansi16_palette : ReadOnlyArray[UInt32]"))
+  assert_true(
+    code.contains(
+      "let xterm_cube_levels : ReadOnlyArray[Int32] = [0, 95, 135, 175, 215, 255]",
+    ),
+  )
+
+  let bad_cube = run_decl(
+    elab_ansi_palette,
+    "ansi_palette",
+    "ansi16: #000000, #800000, #008000, #808000, #000080, #800080, #008080, #C0C0C0, #808080, #FF0000, #00FF00, #FFFF00, #0000FF, #FF00FF, #00FFFF, #FFFFFF; cube: 0, 135, 95, 175, 215, 255;",
+  )
+  guard bad_cube is Err(err_msg) else { fail("expected Err") }
+  assert_true(err_msg.contains("strictly increasing"))
+}

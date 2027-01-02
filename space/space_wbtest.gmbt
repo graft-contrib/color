@@ -1,0 +1,24 @@
+///|
+test "color/space wbtest: direct given ViewingContext injection into using fns" {
+  let bg = from_srgb8[@model.Oklch](@color.Color::from_hex_rgb(0x1A1B26U))
+  let dim_fg = from_srgb8[@model.Oklch](@color.Color::from_hex_rgb(0x565F89U))
+
+  // Ambient AA context injected directly without explicit ctx arg
+  {
+    given ctx : ViewingContext = ViewingContext::srgb_aa()
+    assert_false(meets_contrast(dim_fg, bg))
+    let lifted = adapt_contrast(dim_fg, bg)
+    assert_true(meets_contrast(lifted, bg))
+  }
+
+  // Ambient D50 print context injected directly into tone_map & render_display
+  {
+    given ctx : ViewingContext = ViewingContext::d50_print()
+    let white = linear_rgb(1.0, 1.0, 1.0)
+    let mapped = tone_map(white)
+    let rendered = render_display(white)
+    // Reinhard compresses 1.0 -> 0.5 in linear, pure gamma 2.2 lifts above 128
+    assert_true(mapped.c0 > 0.45 && mapped.c0 < 0.55)
+    assert_true(rendered.r.to_int() > 150)
+  }
+}

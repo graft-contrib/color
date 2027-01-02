@@ -1,0 +1,6 @@
+export_macros = "./plugin"
+mbt_compat = "strict"
+
+uses {
+  "./internal/macros" @color_gen,
+}

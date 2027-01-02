@@ -1,0 +1,1141 @@
+///|
+/// Gamma-encoded sRGB color space tag (`r, g, b` in `[0, 1]`).
+#derive(Eq, Debug)
+pub(all) struct Srgb {}
+
+///|
+/// Scene-referred linear-light sRGB color space tag (`r, g, b` linear).
+#derive(Eq, Debug)
+pub(all) struct LinearRgb {}
+
+///|
+/// Alias for `LinearRgb` matching CSS Color 4 `srgb-linear` / `LinearSrgb` naming.
+pub type LinearSrgb = LinearRgb
+
+///|
+/// Perceptual OKLab color space tag (`l` in `[0, 1]`, `a_ch`, `b_ch`).
+#derive(Eq, Debug)
+pub(all) struct Oklab {}
+
+///|
+/// Polar perceptual OKLCH color space tag (`l` in `[0, 1]`, `c >= 0`, `h` in `[0, 360)`).
+#derive(Eq, Debug)
+pub(all) struct Oklch {}
+
+///|
+/// Cylindrical sRGB HSL color space tag (`h` in `[0, 360)`, `s` in `[0, 1]`, `l` in `[0, 1]`).
+#derive(Eq, Debug)
+pub(all) struct Hsl {}
+
+///|
+/// CIE 1976 L*a*b* (D65) perceptual color space tag (`l` in `[0, 100]`, `a_ch`, `b_ch`).
+#derive(Eq, Debug)
+pub(all) struct Lab {}
+
+///|
+/// Gamma-encoded Display P3 wide-gamut color space tag (`r, g, b` in `[0, 1]`).
+#derive(Eq, Debug)
+pub(all) struct DisplayP3 {}
+
+///|
+/// CIE 1931 XYZ (D65) linear tristimulus color space tag (`x, y, z`).
+#derive(Eq, Debug)
+pub(all) struct Xyz {}
+
+///|
+/// Phantom gamut tag for standard sRGB-bounded color spaces (`Srgb`, `LinearRgb`, `Hsl`).
+#derive(Eq, Debug)
+pub(all) struct SrgbGamut {}
+
+///|
+/// Phantom gamut tag for wide-gamut Display P3 color spaces (`DisplayP3`).
+#derive(Eq, Debug)
+pub(all) struct DisplayP3Gamut {}
+
+///|
+/// Phantom gamut tag for unbounded device-independent spaces (`Oklab`, `Oklch`, `Lab`, `Xyz`).
+#derive(Eq, Debug)
+pub(all) struct UnboundedGamut {}
+
+///|
+/// Type-level contract describing the gamut envelope of a color space.
+pub(open) trait Gamut {
+  fn gamut_name(self : Self) -> String
+  fn is_bounded(self : Self) -> Bool
+}
+
+///|
+pub impl Gamut for SrgbGamut with fn gamut_name(_self) {
+  "srgb"
+}
+
+///|
+pub impl Gamut for SrgbGamut with fn is_bounded(_self) {
+  true
+}
+
+///|
+pub impl Gamut for DisplayP3Gamut with fn gamut_name(_self) {
+  "display-p3"
+}
+
+///|
+pub impl Gamut for DisplayP3Gamut with fn is_bounded(_self) {
+  true
+}
+
+///|
+pub impl Gamut for UnboundedGamut with fn gamut_name(_self) {
+  "unbounded"
+}
+
+///|
+pub impl Gamut for UnboundedGamut with fn is_bounded(_self) {
+  false
+}
+
+///|
+/// Straight (non-premultiplied) alpha state tag.
+#derive(Eq, Debug)
+pub(all) struct Straight {}
+
+///|
+/// Premultiplied alpha state tag (`rgb_premul = rgb * a`).
+#derive(Eq, Debug)
+pub(all) struct Premul {}
+
+///|
+/// Associated channel payload for RGB spaces (`Srgb`, `LinearRgb`, `DisplayP3`).
+#derive(Eq, Debug)
+pub(all) struct RgbChannels {
+  r : Double
+  g : Double
+  b : Double
+}
+
+///|
+/// Associated channel payload for Cartesian OKLab (`Oklab`).
+#derive(Eq, Debug)
+pub(all) struct OklabChannels {
+  l : Double
+  a_ch : Double
+  b_ch : Double
+}
+
+///|
+/// Associated channel payload for polar OKLCH (`Oklch`).
+#derive(Eq, Debug)
+pub(all) struct OklchChannels {
+  l : Double
+  c : Double
+  h : Double
+}
+
+///|
+/// Associated channel payload for cylindrical HSL (`Hsl`).
+#derive(Eq, Debug)
+pub(all) struct HslChannels {
+  h : Double
+  s : Double
+  l : Double
+}
+
+///|
+/// Associated channel payload for CIE 1976 L*a*b* (`Lab`).
+#derive(Eq, Debug)
+pub(all) struct LabChannels {
+  l : Double
+  a_ch : Double
+  b_ch : Double
+}
+
+///|
+/// Associated channel payload for CIE 1931 XYZ D65 (`Xyz`).
+#derive(Eq, Debug)
+pub(all) struct XyzChannels {
+  x : Double
+  y : Double
+  z : Double
+}
+
+///|
+/// Type-level contract for alpha premultiplication state (`Straight` vs `Premul`).
+pub(open) trait AlphaState {
+  fn is_premultiplied(self : Self) -> Bool
+  fn alpha_state_name(self : Self) -> String
+}
+
+///|
+pub impl AlphaState for Straight with fn is_premultiplied(_self) {
+  false
+}
+
+///|
+pub impl AlphaState for Straight with fn alpha_state_name(_self) {
+  "straight"
+}
+
+///|
+pub impl AlphaState for Premul with fn is_premultiplied(_self) {
+  true
+}
+
+///|
+pub impl AlphaState for Premul with fn alpha_state_name(_self) {
+  "premul"
+}
+
+///|
+/// Strongly typed 4-channel floating-point color parameterized by its compile-time
+/// color space `Space` and alpha state `Alpha` (`Straight` vs `Premul`).
+///
+/// Mixing `TypedColor[Srgb, Straight]` with `TypedColor[LinearRgb, Straight]` or
+/// passing `Straight` / `Srgb` colors into `blend_over` is a compile-time type error.
+#derive(Eq, Debug)
+pub struct TypedColor[Space, Alpha] {
+  c0 : Double
+  c1 : Double
+  c2 : Double
+  a : Double
+  priv _marker : (Space, Alpha)?
+}
+
+///|
+/// Constructs a `TypedColor[Space, Alpha]` from raw channel values.
+#inline
+pub fn[S, A] TypedColor::from_channels(
+  c0 : Double,
+  c1 : Double,
+  c2 : Double,
+  a : Double,
+) -> TypedColor[S, A] {
+  { c0, c1, c2, a, _marker: None, }
+}
+
+///|
+/// Returns the alpha channel `[0, 1]` of any `TypedColor`.
+pub fn[S, A] TypedColor::alpha(self : TypedColor[S, A]) -> Double {
+  self.a
+}
+
+///|
+/// Returns the raw 3 color channels `(c0, c1, c2)` of any `TypedColor`.
+pub fn[S, A] TypedColor::channels(self : TypedColor[S, A]) -> (
+  Double,
+  Double,
+  Double,
+) {
+  (self.c0, self.c1, self.c2)
+}
+
+///|
+/// Associated-type contract binding each color space marker (`Srgb`, `LinearRgb`,
+/// `Oklab`, `Oklch`, `Hsl`, `Lab`, `DisplayP3`, `Xyz`) to its distinct channel
+/// struct (`type Channels`), gamut envelope (`type Gamut`), and exact conversion
+/// to/from scene-referred linear sRGB.
+pub(open) trait ColorSpace {
+  type Channels
+  type Gamut
+  fn space_name(self : Self) -> String
+  fn is_linear(self : Self) -> Bool
+  fn gamut_tag(self : Self) -> Self::Gamut
+  fn to_linear_rgb(self : Self, ch : Self::Channels) -> (Double, Double, Double)
+  fn from_linear_rgb(
+    self : Self,
+    r : Double,
+    g : Double,
+    b : Double,
+  ) -> Self::Channels
+}
+
+///|
+fn fmod_pos_model(x : Double, m : Double) -> Double {
+  if x.is_nan() || x.is_inf() || !(m > 0.0) {
+    return 0.0
+  }
+  let r = x - (x / m).floor() * m
+  if r < 0.0 || r >= m { 0.0 } else { r }
+}
+
+///|
+pub fn norm_hue(h_deg : Double) -> Double {
+  fmod_pos_model(h_deg, 360.0)
+}
+
+// Single-source-of-truth sRGB / Display P3 <-> XYZ D65 3x3 matrices shared
+// with root `color` and `color/plugin`.
+const ModelXyzMats = @color_gen.mat3_transform! {
+  vis = pub;
+  @model_xyz;
+}
+
+///|
+pub fn oklab_to_oklch_triple(l : Double, oa : Double, ob : Double) -> (
+  Double,
+  Double,
+  Double,
+) {
+  let c = (oa * oa + ob * ob).sqrt()
+  let h = norm_hue(@math.atan2(ob, oa) * (180.0 / @math.PI))
+  (l, c, h)
+}
+
+///|
+pub fn oklch_to_oklab_triple(l : Double, c : Double, h_deg : Double) -> (
+  Double,
+  Double,
+  Double,
+) {
+  let h_rad = h_deg * (@math.PI / 180.0)
+  let ch = if c > 0.0 { c } else { 0.0 }
+  (l, ch * @math.cos(h_rad), ch * @math.sin(h_rad))
+}
+
+///|
+pub fn srgb_encode_unclamped(x : Double) -> Double {
+  if x < 0.0 {
+    -@color.linear_to_srgb(-x)
+  } else if x <= 0.0031308 {
+    12.92 * x
+  } else {
+    1.055 * @math.pow(x, 1.0 / 2.4) - 0.055
+  }
+}
+
+///|
+pub fn srgb_decode_unclamped(x : Double) -> Double {
+  if x < 0.0 {
+    -@color.srgb_to_linear(-x)
+  } else if x <= 0.04045 {
+    x / 12.92
+  } else {
+    @math.pow((x + 0.055) / 1.055, 2.4)
+  }
+}
+
+///|
+pub fn srgb_to_linear_triple(r : Double, g : Double, b : Double) -> (
+  Double,
+  Double,
+  Double,
+) {
+  (srgb_decode_unclamped(r), srgb_decode_unclamped(g), srgb_decode_unclamped(b))
+}
+
+///|
+pub fn linear_to_srgb_triple(r : Double, g : Double, b : Double) -> (
+  Double,
+  Double,
+  Double,
+) {
+  (srgb_encode_unclamped(r), srgb_encode_unclamped(g), srgb_encode_unclamped(b))
+}
+
+///|
+pub fn oklch_to_linear_triple(l : Double, c : Double, h : Double) -> (
+  Double,
+  Double,
+  Double,
+) {
+  let (ol, oa, ob) = oklch_to_oklab_triple(l, c, h)
+  @color.oklab_to_linear_rgb(ol, oa, ob)
+}
+
+///|
+pub fn linear_to_oklch_triple(r : Double, g : Double, b : Double) -> (
+  Double,
+  Double,
+  Double,
+) {
+  let (l, oa, ob) = @color.linear_rgb_to_oklab(r, g, b)
+  oklab_to_oklch_triple(l, oa, ob)
+}
+
+///|
+pub fn p3_to_linear_triple(r : Double, g : Double, b : Double) -> (
+  Double,
+  Double,
+  Double,
+) {
+  let (x, y, z) = linear_p3_to_xyz(
+    srgb_decode_unclamped(r),
+    srgb_decode_unclamped(g),
+    srgb_decode_unclamped(b),
+  )
+  xyz_to_linear_srgb(x, y, z)
+}
+
+///|
+pub fn linear_to_p3_triple(r : Double, g : Double, b : Double) -> (
+  Double,
+  Double,
+  Double,
+) {
+  let (x, y, z) = linear_srgb_to_xyz(r, g, b)
+  let (pr, pg, pb) = xyz_to_linear_p3(x, y, z)
+  linear_to_srgb_triple(pr, pg, pb)
+}
+
+///|
+fn clamp01_model(v : Double) -> Double {
+  if !(v > 0.0) {
+    0.0
+  } else if v >= 1.0 { 1.0 } else { v }
+}
+
+///|
+pub fn hsl_to_srgb_triple(h_deg : Double, s : Double, l : Double) -> (
+  Double,
+  Double,
+  Double,
+) {
+  let sc = clamp01_model(s)
+  let lc = clamp01_model(l)
+  let c = (1.0 - (2.0 * lc - 1.0).abs()) * sc
+  let hp = norm_hue(h_deg) / 60.0
+  let x = c * (1.0 - (fmod_pos_model(hp, 2.0) - 1.0).abs())
+  let (r1, g1, b1) = if hp < 1.0 {
+    (c, x, 0.0)
+  } else if hp < 2.0 {
+    (x, c, 0.0)
+  } else if hp < 3.0 {
+    (0.0, c, x)
+  } else if hp < 4.0 {
+    (0.0, x, c)
+  } else if hp < 5.0 { (x, 0.0, c) } else { (c, 0.0, x) }
+  let m = lc - c / 2.0
+  (r1 + m, g1 + m, b1 + m)
+}
+
+///|
+pub fn srgb_to_hsl_triple(r : Double, g : Double, b : Double) -> (
+  Double,
+  Double,
+  Double,
+) {
+  let max_c = if r >= g && r >= b { r } else if g >= b { g } else { b }
+  let min_c = if r <= g && r <= b { r } else if g <= b { g } else { b }
+  let d = max_c - min_c
+  let l = (max_c + min_c) / 2.0
+  if d <= 0.0 {
+    return (0.0, 0.0, clamp01_model(l))
+  }
+  let denom = 1.0 - (2.0 * l - 1.0).abs()
+  let s = if denom <= 0.0 { 0.0 } else { d / denom }
+  let h = if max_c == r {
+    60.0 * ((g - b) / d)
+  } else if max_c == g {
+    60.0 * ((b - r) / d + 2.0)
+  } else {
+    60.0 * ((r - g) / d + 4.0)
+  }
+  (norm_hue(h), clamp01_model(s), clamp01_model(l))
+}
+
+///|
+pub fn hsl_to_linear_triple(h : Double, s : Double, l : Double) -> (
+  Double,
+  Double,
+  Double,
+) {
+  let (sr, sg, sb) = hsl_to_srgb_triple(h, s, l)
+  srgb_to_linear_triple(sr, sg, sb)
+}
+
+///|
+pub fn linear_to_hsl_triple(r : Double, g : Double, b : Double) -> (
+  Double,
+  Double,
+  Double,
+) {
+  let (sr, sg, sb) = linear_to_srgb_triple(r, g, b)
+  srgb_to_hsl_triple(sr, sg, sb)
+}
+
+///|
+const MODEL_D65_X : Double = 0.95047
+
+///|
+const MODEL_D65_Y : Double = 1.00000
+
+///|
+const MODEL_D65_Z : Double = 1.08883
+
+///|
+const MODEL_LAB_EPS : Double = 216.0 / 24389.0
+
+///|
+const MODEL_LAB_KAPPA : Double = 24389.0 / 27.0
+
+///|
+fn model_lab_f(t : Double) -> Double {
+  if t > MODEL_LAB_EPS {
+    @math.cbrt(t)
+  } else {
+    (MODEL_LAB_KAPPA * t + 16.0) / 116.0
+  }
+}
+
+///|
+fn model_lab_f_inv(t : Double) -> Double {
+  let t3 = t * t * t
+  if t3 > MODEL_LAB_EPS { t3 } else { (116.0 * t - 16.0) / MODEL_LAB_KAPPA }
+}
+
+///|
+pub fn xyz_to_lab_triple(x : Double, y : Double, z : Double) -> (
+  Double,
+  Double,
+  Double,
+) {
+  let fx = model_lab_f(x / MODEL_D65_X)
+  let fy = model_lab_f(y / MODEL_D65_Y)
+  let fz = model_lab_f(z / MODEL_D65_Z)
+  (116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz))
+}
+
+///|
+pub fn lab_to_xyz_triple(l : Double, a_ch : Double, b_ch : Double) -> (
+  Double,
+  Double,
+  Double,
+) {
+  let fy = (l + 16.0) / 116.0
+  let fx = a_ch / 500.0 + fy
+  let fz = fy - b_ch / 200.0
+  (
+    model_lab_f_inv(fx) * MODEL_D65_X,
+    model_lab_f_inv(fy) * MODEL_D65_Y,
+    model_lab_f_inv(fz) * MODEL_D65_Z,
+  )
+}
+
+///|
+pub fn lab_to_linear_triple(l : Double, a_ch : Double, b_ch : Double) -> (
+  Double,
+  Double,
+  Double,
+) {
+  let (x, y, z) = lab_to_xyz_triple(l, a_ch, b_ch)
+  xyz_to_linear_srgb(x, y, z)
+}
+
+///|
+pub fn linear_to_lab_triple(r : Double, g : Double, b : Double) -> (
+  Double,
+  Double,
+  Double,
+) {
+  let (x, y, z) = linear_srgb_to_xyz(r, g, b)
+  xyz_to_lab_triple(x, y, z)
+}
+
+///|
+pub impl ColorSpace for Srgb {
+  type Channels = RgbChannels
+  type Gamut = SrgbGamut
+  fn space_name(_self) {
+    "srgb"
+  }
+  fn is_linear(_self) {
+    false
+  }
+  fn gamut_tag(_self) {
+    SrgbGamut::{ }
+  }
+  fn to_linear_rgb(_self, ch) {
+    srgb_to_linear_triple(ch.r, ch.g, ch.b)
+  }
+  fn from_linear_rgb(_self, r, g, b) {
+    let (sr, sg, sb) = linear_to_srgb_triple(r, g, b)
+    { r: sr, g: sg, b: sb, }
+  }
+}
+
+///|
+pub impl ColorSpace for LinearRgb {
+  type Channels = RgbChannels
+  type Gamut = SrgbGamut
+  fn space_name(_self) {
+    "linear-rgb"
+  }
+  fn is_linear(_self) {
+    true
+  }
+  fn gamut_tag(_self) {
+    SrgbGamut::{ }
+  }
+  fn to_linear_rgb(_self, ch) {
+    (ch.r, ch.g, ch.b)
+  }
+  fn from_linear_rgb(_self, r, g, b) {
+    { r, g, b, }
+  }
+}
+
+///|
+pub impl ColorSpace for Oklab {
+  type Channels = OklabChannels
+  type Gamut = UnboundedGamut
+  fn space_name(_self) {
+    "oklab"
+  }
+  fn is_linear(_self) {
+    false
+  }
+  fn gamut_tag(_self) {
+    UnboundedGamut::{ }
+  }
+  fn to_linear_rgb(_self, ch) {
+    @color.oklab_to_linear_rgb(ch.l, ch.a_ch, ch.b_ch)
+  }
+  fn from_linear_rgb(_self, r, g, b) {
+    let (l, a_ch, b_ch) = @color.linear_rgb_to_oklab(r, g, b)
+    { l, a_ch, b_ch, }
+  }
+}
+
+///|
+pub impl ColorSpace for Oklch {
+  type Channels = OklchChannels
+  type Gamut = UnboundedGamut
+  fn space_name(_self) {
+    "oklch"
+  }
+  fn is_linear(_self) {
+    false
+  }
+  fn gamut_tag(_self) {
+    UnboundedGamut::{ }
+  }
+  fn to_linear_rgb(_self, ch) {
+    oklch_to_linear_triple(ch.l, ch.c, ch.h)
+  }
+  fn from_linear_rgb(_self, r, g, b) {
+    let (l, c, h) = linear_to_oklch_triple(r, g, b)
+    { l, c, h, }
+  }
+}
+
+///|
+pub impl ColorSpace for Hsl {
+  type Channels = HslChannels
+  type Gamut = SrgbGamut
+  fn space_name(_self) {
+    "hsl"
+  }
+  fn is_linear(_self) {
+    false
+  }
+  fn gamut_tag(_self) {
+    SrgbGamut::{ }
+  }
+  fn to_linear_rgb(_self, ch) {
+    hsl_to_linear_triple(ch.h, ch.s, ch.l)
+  }
+  fn from_linear_rgb(_self, r, g, b) {
+    let (h, s, l) = linear_to_hsl_triple(r, g, b)
+    { h, s, l, }
+  }
+}
+
+///|
+pub impl ColorSpace for Lab {
+  type Channels = LabChannels
+  type Gamut = UnboundedGamut
+  fn space_name(_self) {
+    "lab"
+  }
+  fn is_linear(_self) {
+    false
+  }
+  fn gamut_tag(_self) {
+    UnboundedGamut::{ }
+  }
+  fn to_linear_rgb(_self, ch) {
+    lab_to_linear_triple(ch.l, ch.a_ch, ch.b_ch)
+  }
+  fn from_linear_rgb(_self, r, g, b) {
+    let (l, a_ch, b_ch) = linear_to_lab_triple(r, g, b)
+    { l, a_ch, b_ch, }
+  }
+}
+
+///|
+pub impl ColorSpace for DisplayP3 {
+  type Channels = RgbChannels
+  type Gamut = DisplayP3Gamut
+  fn space_name(_self) {
+    "display-p3"
+  }
+  fn is_linear(_self) {
+    false
+  }
+  fn gamut_tag(_self) {
+    DisplayP3Gamut::{ }
+  }
+  fn to_linear_rgb(_self, ch) {
+    p3_to_linear_triple(ch.r, ch.g, ch.b)
+  }
+  fn from_linear_rgb(_self, r, g, b) {
+    let (pr, pg, pb) = linear_to_p3_triple(r, g, b)
+    { r: pr, g: pg, b: pb, }
+  }
+}
+
+///|
+pub impl ColorSpace for Xyz {
+  type Channels = XyzChannels
+  type Gamut = UnboundedGamut
+  fn space_name(_self) {
+    "xyz-d65"
+  }
+  fn is_linear(_self) {
+    true
+  }
+  fn gamut_tag(_self) {
+    UnboundedGamut::{ }
+  }
+  fn to_linear_rgb(_self, ch) {
+    xyz_to_linear_srgb(ch.x, ch.y, ch.z)
+  }
+  fn from_linear_rgb(_self, r, g, b) {
+    let (x, y, z) = linear_srgb_to_xyz(r, g, b)
+    { x, y, z, }
+  }
+}
+
+///|
+#inline
+fn premul_cartesian(c0 : Double, c1 : Double, c2 : Double, a : Double) -> (
+  Double,
+  Double,
+  Double,
+) {
+  (c0 * a, c1 * a, c2 * a)
+}
+
+///|
+#inline
+fn unpremul_cartesian(c0 : Double, c1 : Double, c2 : Double, a : Double) -> (
+  Double,
+  Double,
+  Double,
+) {
+  if a <= 0.0 {
+    (0.0, 0.0, 0.0)
+  } else {
+    (c0 / a, c1 / a, c2 / a)
+  }
+}
+
+///|
+/// Pure MoonBit channel codec trait paired with `ColorSpace` so generic
+/// `TypedColor[S, A]` values participate in `All[FromStruct[T], SwatchColor]`
+/// and viewing pipelines with channel-accurate alpha premultiplication
+/// (keeping `c2` hue invariant for `Oklch` and `c0` hue invariant for `Hsl`).
+pub(open) trait SpaceCodec {
+  fn decode_linear_rgb(c0 : Double, c1 : Double, c2 : Double) -> (
+    Double,
+    Double,
+    Double,
+  )
+  fn encode_linear_rgb(r : Double, g : Double, b : Double) -> (
+    Double,
+    Double,
+    Double,
+  )
+  fn premul_channels(c0 : Double, c1 : Double, c2 : Double, a : Double) -> (
+    Double,
+    Double,
+    Double,
+  )
+  fn unpremul_channels(c0 : Double, c1 : Double, c2 : Double, a : Double) -> (
+    Double,
+    Double,
+    Double,
+  )
+}
+
+///|
+pub impl SpaceCodec for Srgb with fn decode_linear_rgb(c0, c1, c2) {
+  srgb_to_linear_triple(c0, c1, c2)
+}
+
+///|
+pub impl SpaceCodec for Srgb with fn encode_linear_rgb(r, g, b) {
+  linear_to_srgb_triple(r, g, b)
+}
+
+///|
+pub impl SpaceCodec for Srgb with fn premul_channels(c0, c1, c2, a) {
+  premul_cartesian(c0, c1, c2, a)
+}
+
+///|
+pub impl SpaceCodec for Srgb with fn unpremul_channels(c0, c1, c2, a) {
+  unpremul_cartesian(c0, c1, c2, a)
+}
+
+///|
+pub impl SpaceCodec for LinearRgb with fn decode_linear_rgb(c0, c1, c2) {
+  (c0, c1, c2)
+}
+
+///|
+pub impl SpaceCodec for LinearRgb with fn encode_linear_rgb(r, g, b) {
+  (r, g, b)
+}
+
+///|
+pub impl SpaceCodec for LinearRgb with fn premul_channels(c0, c1, c2, a) {
+  premul_cartesian(c0, c1, c2, a)
+}
+
+///|
+pub impl SpaceCodec for LinearRgb with fn unpremul_channels(c0, c1, c2, a) {
+  unpremul_cartesian(c0, c1, c2, a)
+}
+
+///|
+pub impl SpaceCodec for Oklab with fn decode_linear_rgb(c0, c1, c2) {
+  @color.oklab_to_linear_rgb(c0, c1, c2)
+}
+
+///|
+pub impl SpaceCodec for Oklab with fn encode_linear_rgb(r, g, b) {
+  @color.linear_rgb_to_oklab(r, g, b)
+}
+
+///|
+pub impl SpaceCodec for Oklab with fn premul_channels(c0, c1, c2, a) {
+  premul_cartesian(c0, c1, c2, a)
+}
+
+///|
+pub impl SpaceCodec for Oklab with fn unpremul_channels(c0, c1, c2, a) {
+  unpremul_cartesian(c0, c1, c2, a)
+}
+
+///|
+pub impl SpaceCodec for Oklch with fn decode_linear_rgb(c0, c1, c2) {
+  oklch_to_linear_triple(c0, c1, c2)
+}
+
+///|
+pub impl SpaceCodec for Oklch with fn encode_linear_rgb(r, g, b) {
+  linear_to_oklch_triple(r, g, b)
+}
+
+///|
+pub impl SpaceCodec for Oklch with fn premul_channels(l, c, h, a) {
+  (l * a, c * a, h)
+}
+
+///|
+pub impl SpaceCodec for Oklch with fn unpremul_channels(l, c, h, a) {
+  if a <= 0.0 { (0.0, 0.0, 0.0) } else { (l / a, c / a, h) }
+}
+
+///|
+pub impl SpaceCodec for Hsl with fn decode_linear_rgb(c0, c1, c2) {
+  hsl_to_linear_triple(c0, c1, c2)
+}
+
+///|
+pub impl SpaceCodec for Hsl with fn encode_linear_rgb(r, g, b) {
+  linear_to_hsl_triple(r, g, b)
+}
+
+///|
+pub impl SpaceCodec for Hsl with fn premul_channels(h, s, l, a) {
+  (h, s * a, l * a)
+}
+
+///|
+pub impl SpaceCodec for Hsl with fn unpremul_channels(h, s, l, a) {
+  if a <= 0.0 { (0.0, 0.0, 0.0) } else { (h, s / a, l / a) }
+}
+
+///|
+pub impl SpaceCodec for Lab with fn decode_linear_rgb(c0, c1, c2) {
+  lab_to_linear_triple(c0, c1, c2)
+}
+
+///|
+pub impl SpaceCodec for Lab with fn encode_linear_rgb(r, g, b) {
+  linear_to_lab_triple(r, g, b)
+}
+
+///|
+pub impl SpaceCodec for Lab with fn premul_channels(c0, c1, c2, a) {
+  premul_cartesian(c0, c1, c2, a)
+}
+
+///|
+pub impl SpaceCodec for Lab with fn unpremul_channels(c0, c1, c2, a) {
+  unpremul_cartesian(c0, c1, c2, a)
+}
+
+///|
+pub impl SpaceCodec for DisplayP3 with fn decode_linear_rgb(c0, c1, c2) {
+  p3_to_linear_triple(c0, c1, c2)
+}
+
+///|
+pub impl SpaceCodec for DisplayP3 with fn encode_linear_rgb(r, g, b) {
+  linear_to_p3_triple(r, g, b)
+}
+
+///|
+pub impl SpaceCodec for DisplayP3 with fn premul_channels(c0, c1, c2, a) {
+  premul_cartesian(c0, c1, c2, a)
+}
+
+///|
+pub impl SpaceCodec for DisplayP3 with fn unpremul_channels(c0, c1, c2, a) {
+  unpremul_cartesian(c0, c1, c2, a)
+}
+
+///|
+pub impl SpaceCodec for Xyz with fn decode_linear_rgb(c0, c1, c2) {
+  xyz_to_linear_srgb(c0, c1, c2)
+}
+
+///|
+pub impl SpaceCodec for Xyz with fn encode_linear_rgb(r, g, b) {
+  linear_srgb_to_xyz(r, g, b)
+}
+
+///|
+pub impl SpaceCodec for Xyz with fn premul_channels(c0, c1, c2, a) {
+  premul_cartesian(c0, c1, c2, a)
+}
+
+///|
+pub impl SpaceCodec for Xyz with fn unpremul_channels(c0, c1, c2, a) {
+  unpremul_cartesian(c0, c1, c2, a)
+}
+
+///|
+/// Pure MoonBit alpha codec trait paired with `AlphaState` (`Straight` vs `Premul`).
+pub(open) trait AlphaCodec {
+  fn is_premul_alpha() -> Bool
+}
+
+///|
+pub impl AlphaCodec for Straight with fn is_premul_alpha() {
+  false
+}
+
+///|
+pub impl AlphaCodec for Premul with fn is_premul_alpha() {
+  true
+}
+
+///|
+/// Numeric channel trait discharged structurally via `All[R, ChannelValue]`
+/// for per-channel `NamedTuple` row transforms.
+pub(open) trait ChannelValue {
+  fn to_channel_f64(self : Self) -> Double
+  fn from_channel_f64(v : Double) -> Self
+}
+
+///|
+pub impl ChannelValue for Double with fn to_channel_f64(self) {
+  self
+}
+
+///|
+pub impl ChannelValue for Double with fn from_channel_f64(v) {
+  v
+}
+
+///|
+pub impl ChannelValue for Float with fn to_channel_f64(self) {
+  self.to_double()
+}
+
+///|
+pub impl ChannelValue for Float with fn from_channel_f64(v) {
+  Float::from_double(v)
+}
+
+///|
+pub impl ChannelValue for Byte with fn to_channel_f64(self) {
+  self.to_double() / 255.0
+}
+
+///|
+pub impl ChannelValue for Byte with fn from_channel_f64(v) {
+  let c = clamp01_model(v)
+  let iv = (c * 255.0 + 0.5).floor().to_int()
+  if iv <= 0 {
+    b'\x00'
+  } else if iv >= 255 { b'\xFF' } else { iv.to_byte() }
+}
+
+///|
+/// Trait implemented by any color swatch value (`@color.Color` or `TypedColor`)
+/// so arbitrary `pub(all) struct` design-system palettes can be checked and
+/// transformed structurally via `FromStruct[T]` + `All[FromStruct[T], SwatchColor]`.
+pub(open) trait SwatchColor {
+  fn swatch_srgb8(self : Self) -> @color.Color
+  fn from_swatch_srgb8(c : @color.Color) -> Self
+}
+
+///|
+pub impl SwatchColor for @color.Color with fn swatch_srgb8(self) {
+  self
+}
+
+///|
+pub impl SwatchColor for @color.Color with fn from_swatch_srgb8(c) {
+  c
+}
+
+///|
+/// Single blanket `SwatchColor` implementation covering all 16 combinations of
+/// `(Srgb | LinearRgb | Oklab | Oklch | Hsl | Lab | DisplayP3 | Xyz) x (Straight | Premul)`.
+pub impl[S : SpaceCodec, A : AlphaCodec] SwatchColor for TypedColor[S, A] with fn swatch_srgb8(
+  self,
+) {
+  let a = clamp01_model(self.a)
+  let (c0, c1, c2) = if A::is_premul_alpha() {
+    S::unpremul_channels(self.c0, self.c1, self.c2, a)
+  } else {
+    (self.c0, self.c1, self.c2)
+  }
+  let (lr, lg, lb) = S::decode_linear_rgb(c0, c1, c2)
+  if @color.is_in_srgb_gamut(lr, lg, lb) {
+    @color.Color::from_linear_rgba({ r: lr, g: lg, b: lb, a, })
+  } else {
+    let (l, oa, ob) = @color.linear_rgb_to_oklab(lr, lg, lb)
+    let (ol, oc, oh) = oklab_to_oklch_triple(l, oa, ob)
+    @color.Color::from_oklch_gamut_mapped(ol, oc, oh, a~)
+  }
+}
+
+///|
+pub impl[S : SpaceCodec, A : AlphaCodec] SwatchColor for TypedColor[S, A] with fn from_swatch_srgb8(
+  c,
+) {
+  let lin = c.to_linear_rgba()
+  let (c0, c1, c2) = S::encode_linear_rgb(lin.r, lin.g, lin.b)
+  let a = clamp01_model(lin.a)
+  if A::is_premul_alpha() {
+    let (p0, p1, p2) = S::premul_channels(c0, c1, c2, a)
+    TypedColor::from_channels(p0, p1, p2, a)
+  } else {
+    TypedColor::from_channels(c0, c1, c2, a)
+  }
+}
+
+///|
+/// Generic description through the associated-type `ColorSpace` trait:
+/// zero-dict static specialization for all 8 built-in spaces and open
+/// `ColorSpace` dispatch for user-defined spaces.
+#graft.monomorph
+pub fn[S : ColorSpace] describe_space(space : S) -> String {
+  #inline match S {
+    Srgb => "srgb (nonlinear)"
+    LinearRgb => "linear-rgb (linear)"
+    Oklab => "oklab (nonlinear)"
+    Oklch => "oklch (nonlinear)"
+    Hsl => "hsl (nonlinear)"
+    Lab => "lab (nonlinear)"
+    DisplayP3 => "display-p3 (nonlinear)"
+    Xyz => "xyz-d65 (linear)"
+    _ => {
+      let kind = if space.is_linear() { "linear" } else { "nonlinear" }
+      "\{space.space_name()} (\{kind})"
+    }
+  }
+}
+
+///|
+/// Generic gamut tag projection through the associated-type `ColorSpace` trait:
+/// zero-dict static specialization for all 8 built-in spaces and open dispatch
+/// for user-defined spaces.
+#graft.monomorph
+pub fn[S : ColorSpace] space_gamut(space : S) -> S::Gamut {
+  #inline match S {
+    Srgb => SrgbGamut::{ }
+    LinearRgb => SrgbGamut::{ }
+    Hsl => SrgbGamut::{ }
+    DisplayP3 => DisplayP3Gamut::{ }
+    Oklab => UnboundedGamut::{ }
+    Oklch => UnboundedGamut::{ }
+    Lab => UnboundedGamut::{ }
+    Xyz => UnboundedGamut::{ }
+    _ => space.gamut_tag()
+  }
+}
+
+///|
+/// Generic associated-type channel conversion to linear RGB: zero-dict direct
+/// conversion for all 8 built-in spaces and open `ColorSpace` dispatch for
+/// user-defined spaces.
+#graft.monomorph
+pub fn[S : ColorSpace] channels_to_linear(space : S, ch : S::Channels) -> (
+  Double,
+  Double,
+  Double,
+) {
+  #inline match S {
+    Srgb => srgb_to_linear_triple(ch.r, ch.g, ch.b)
+    LinearRgb => (ch.r, ch.g, ch.b)
+    Oklab => @color.oklab_to_linear_rgb(ch.l, ch.a_ch, ch.b_ch)
+    Oklch => oklch_to_linear_triple(ch.l, ch.c, ch.h)
+    Hsl => hsl_to_linear_triple(ch.h, ch.s, ch.l)
+    Lab => lab_to_linear_triple(ch.l, ch.a_ch, ch.b_ch)
+    DisplayP3 => p3_to_linear_triple(ch.r, ch.g, ch.b)
+    Xyz => xyz_to_linear_srgb(ch.x, ch.y, ch.z)
+    _ => space.to_linear_rgb(ch)
+  }
+}
+
+///|
+/// Generic associated-type channel conversion from linear RGB: zero-dict direct
+/// conversion for all 8 built-in spaces and open `ColorSpace` dispatch for
+/// user-defined spaces.
+#graft.monomorph
+pub fn[S : ColorSpace] channels_from_linear(
+  space : S,
+  r : Double,
+  g : Double,
+  b : Double,
+) -> S::Channels {
+  #inline match S {
+    Srgb => {
+      let (sr, sg, sb) = linear_to_srgb_triple(r, g, b)
+      RgbChannels::{ r: sr, g: sg, b: sb, }
+    }
+    LinearRgb => RgbChannels::{ r, g, b, }
+    Oklab => {
+      let (l, a_ch, b_ch) = @color.linear_rgb_to_oklab(r, g, b)
+      OklabChannels::{ l, a_ch, b_ch, }
+    }
+    Oklch => {
+      let (l, c, h) = linear_to_oklch_triple(r, g, b)
+      OklchChannels::{ l, c, h, }
+    }
+    Hsl => {
+      let (h, s, l) = linear_to_hsl_triple(r, g, b)
+      HslChannels::{ h, s, l, }
+    }
+    Lab => {
+      let (l, a_ch, b_ch) = linear_to_lab_triple(r, g, b)
+      LabChannels::{ l, a_ch, b_ch, }
+    }
+    DisplayP3 => {
+      let (pr, pg, pb) = linear_to_p3_triple(r, g, b)
+      RgbChannels::{ r: pr, g: pg, b: pb, }
+    }
+    Xyz => {
+      let (x, y, z) = linear_srgb_to_xyz(r, g, b)
+      XyzChannels::{ x, y, z, }
+    }
+    _ => space.from_linear_rgb(r, g, b)
+  }
+}

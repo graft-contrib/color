@@ -1,0 +1,471 @@
+///|
+test "hex constructors and formatters" {
+  let c = 0x3B82F6U |> @color.Color::from_hex_rgb
+  assert_eq(c, @color.Color::rgb(0x3B, 0x82, 0xF6))
+  assert_eq(c.to_hex_rgb(), "#3b82f6")
+  assert_eq(c.to_hex_rgba(), "#3b82f6ff")
+
+  let ca = 0x1E1E2EEAU |> @color.Color::from_hex_rgba
+  assert_eq(ca.a, b'\xEA')
+  assert_eq(ca.to_hex_rgba(), "#1e1e2eea")
+  assert_eq(ca.to_premul_argb32() >> 24, 0xEAU)
+}
+
+///|
+test "parse_hex and parse_css" {
+  assert_eq(
+    "#f80" |> @color.Color::parse_hex,
+    Some(@color.Color::rgb(255, 136, 0)),
+  )
+  assert_eq(
+    "#f808" |> @color.Color::parse_hex,
+    Some(@color.Color::rgba(255, 136, 0, 136)),
+  )
+  assert_eq(
+    "#7aa2f7" |> @color.Color::parse_hex,
+    Some(@color.Color::rgb(0x7A, 0xA2, 0xF7)),
+  )
+  assert_eq(
+    "#1e1e2eea" |> @color.Color::parse_hex,
+    Some(@color.Color::rgba(0x1E, 0x1E, 0x2E, 0xEA)),
+  )
+  assert_true(@color.Color::parse_hex("7aa2f7") is None)
+  assert_true(@color.Color::parse_hex("#12") is None)
+
+  assert_eq(
+    "transparent" |> @color.Color::parse_css,
+    Some(@color.Color::transparent()),
+  )
+  assert_eq(
+    "none" |> @color.Color::parse_css,
+    Some(@color.Color::transparent()),
+  )
+  assert_eq(
+    "rgb(10, 20, 30)" |> @color.Color::parse_css,
+    Some(@color.Color::rgb(10, 20, 30)),
+  )
+  assert_eq(
+    "rgba(10, 20, 30, 0.5)" |> @color.Color::parse_css,
+    Some(@color.Color::rgba(10, 20, 30, 128)),
+  )
+  assert_eq(
+    "rgb(10 20 30 / 50%)" |> @color.Color::parse_css,
+    Some(@color.Color::rgba(10, 20, 30, 128)),
+  )
+  let ok = @color.Color::parse_css("oklch(0.7 0.15 240 / 0.8)").unwrap()
+  let ok2 = @color.Color::from_oklch(0.7, 0.15, 240.0, a=0.8)
+  assert_eq(ok, ok2)
+}
+
+///|
+test "srgb, linear, oklab, and oklch roundtrip" {
+  let c = @color.Color::from_hex_rgb(0x3B82F6U)
+  let (l, a, b) = c.to_oklab()
+  let back = @color.Color::from_oklab(l, a, b)
+  assert_true((back.r.to_int() - c.r.to_int()).abs() <= 1)
+  assert_true((back.g.to_int() - c.g.to_int()).abs() <= 1)
+  assert_true((back.b.to_int() - c.b.to_int()).abs() <= 1)
+
+  let (ol, oc, oh) = c.to_oklch()
+  let back2 = @color.Color::from_oklch(ol, oc, oh)
+  assert_true((back2.r.to_int() - c.r.to_int()).abs() <= 1)
+  assert_true((back2.g.to_int() - c.g.to_int()).abs() <= 1)
+  assert_true((back2.b.to_int() - c.b.to_int()).abs() <= 1)
+}
+
+///|
+test "premultiplied lerp, NaN safety, blend_over, and WCAG contrast" {
+  let red = @color.Color::rgb(255, 0, 0)
+  let blue = @color.Color::rgb(0, 0, 255)
+  let clear = @color.Color::transparent()
+  let mid = red.lerp(clear, 0.5)
+  assert_eq(mid, @color.Color::rgba(255, 0, 0, 128))
+  assert_eq(clear.lerp(clear, 0.5), clear)
+
+  let nan = 0.0 / 0.0
+  assert_eq(red.lerp(blue, nan), red)
+
+  let mid_ok = red.lerp_in(blue, 0.5, .Oklab)
+  assert_true(mid_ok.a == b'\xFF')
+  assert_true(mid_ok != red && mid_ok != blue)
+
+  let over = @color.Color::rgba(255, 0, 0, 128).blend_over(
+    @color.Color::black(),
+  )
+  assert_true(over.r.to_int() > 120 && over.r.to_int() < 135)
+  assert_eq(over.a, b'\xFF')
+
+  let ratio = @color.Color::white().contrast_ratio(@color.Color::black())
+  assert_true(ratio > 20.9 && ratio <= 21.01)
+}
+
+///|
+test "HSL, HSV, XYZ, CIE Lab roundtrips and CIEDE2000" {
+  let c = @color.Color::from_hex_rgb(0x3B82F6U)
+  let (h, s, l) = c.to_hsl()
+  let hsl_back = @color.Color::from_hsl(h, s, l)
+  assert_true((hsl_back.r.to_int() - c.r.to_int()).abs() <= 1)
+  assert_true((hsl_back.g.to_int() - c.g.to_int()).abs() <= 1)
+  assert_true((hsl_back.b.to_int() - c.b.to_int()).abs() <= 1)
+
+  let (hv, sv, vv) = c.to_hsv()
+  let hsv_back = @color.Color::from_hsv(hv, sv, vv)
+  assert_true((hsv_back.r.to_int() - c.r.to_int()).abs() <= 1)
+  assert_true((hsv_back.g.to_int() - c.g.to_int()).abs() <= 1)
+  assert_true((hsv_back.b.to_int() - c.b.to_int()).abs() <= 1)
+
+  let (x, y, z) = c.to_xyz()
+  let xyz_back = @color.Color::from_xyz(x, y, z)
+  assert_true((xyz_back.r.to_int() - c.r.to_int()).abs() <= 1)
+  assert_true((xyz_back.g.to_int() - c.g.to_int()).abs() <= 1)
+  assert_true((xyz_back.b.to_int() - c.b.to_int()).abs() <= 1)
+
+  let (cl, ca, cb) = c.to_cie_lab()
+  let lab_back = @color.Color::from_cie_lab(cl, ca, cb)
+  assert_true((lab_back.r.to_int() - c.r.to_int()).abs() <= 1)
+  assert_true((lab_back.g.to_int() - c.g.to_int()).abs() <= 1)
+  assert_true((lab_back.b.to_int() - c.b.to_int()).abs() <= 1)
+
+  assert_eq(c.delta_e_2000(c), 0.0)
+  assert_eq(c.delta_e_oklab(c), 0.0)
+  assert_true(@color.Color::white().delta_e_2000(@color.Color::black()) > 99.0)
+}
+
+///|
+test "gamut mapping, contrast enforcement, manipulation, and ANSI quantization" {
+  // High chroma OKLCH out of sRGB gamut maps inside [0, 255]
+  let gm = @color.Color::from_oklch_gamut_mapped(0.7, 0.4, 150.0)
+  assert_eq(gm.a, b'\xFF')
+  assert_true(gm.g > gm.r && gm.g > gm.b)
+  assert_eq(
+    @color.Color::from_oklch_gamut_mapped(0.0, 0.3, 120.0),
+    @color.Color::black(),
+  )
+  assert_eq(
+    @color.Color::from_oklch_gamut_mapped(1.0, 0.3, 120.0),
+    @color.Color::white(),
+  )
+
+  // ensure_contrast lifts low-contrast text to target WCAG AA ratio
+  let bg = @color.Color::rgb(24, 24, 36)
+  let low = @color.Color::rgb(60, 62, 80)
+  assert_false(low.wcag_aa(bg))
+  let lifted = low.ensure_contrast(bg, 4.5)
+  assert_true(lifted.contrast_ratio(bg) >= 4.5)
+  assert_true(lifted.wcag_aa(bg))
+
+  // Polar lerp & manipulations
+  let a = @color.Color::rgb(255, 0, 0)
+  let b = @color.Color::rgb(0, 0, 255)
+  let mid_short = a.lerp_oklch(b, 0.5, hue=@color.HueInterpolation::Shorter)
+  let mid_long = a.lerp_oklch(b, 0.5, hue=@color.HueInterpolation::Longer)
+  assert_true(mid_short != mid_long)
+  assert_eq(a.invert(), @color.Color::rgb(0, 255, 255))
+  assert_eq(a.to_u32_rgb(), 0xFF0000U)
+  assert_eq(a.to_u32_rgba(), 0xFF0000FFU)
+
+  // ANSI 16 & xterm-256 exact roundtrips and quantization
+  for idx in 0..<16 {
+    let col = idx |> @color.Color::from_ansi16
+    assert_eq(col, @color.Color::from_ansi256(idx.to_byte()))
+  }
+  assert_eq(@color.Color::rgb(0, 0, 0).to_ansi256(), (16).to_byte())
+  assert_eq(@color.Color::rgb(255, 255, 255).to_ansi256(), (231).to_byte())
+  assert_eq(@color.Color::rgb(128, 128, 128).to_ansi256(), (244).to_byte())
+  assert_eq(@color.Color::rgb(255, 0, 0).to_ansi16(), 9)
+  assert_eq(@color.Color::rgb(0, 0, 0).to_ansi16(), 0)
+}
+
+///|
+test "CSS Color 4 named colors, hsl, oklab, percentage rgb, sci notation, and X11" {
+  assert_eq(
+    @color.Color::parse_css("rebeccapurple"),
+    Some(@color.Color::from_hex_rgb(0x663399U)),
+  )
+  assert_eq(
+    @color.Color::parse_css("slategray"),
+    @color.Color::parse_css("slategrey"),
+  )
+  assert_eq(
+    @color.Color::parse_css("rgb(100%, 50%, 0%)"),
+    Some(@color.Color::rgb(255, 128, 0)),
+  )
+  assert_eq(
+    @color.Color::parse_css("rgb(100% 0% 0% / 50%)"),
+    Some(@color.Color::rgba(255, 0, 0, 128)),
+  )
+  assert_eq(
+    @color.Color::parse_css("hsl(0, 100%, 50%)"),
+    Some(@color.Color::rgb(255, 0, 0)),
+  )
+  assert_eq(
+    @color.Color::parse_css("hsl(0.5turn 100% 50% / .5)"),
+    Some(@color.Color::rgba(0, 255, 255, 128)),
+  )
+  assert_eq(
+    @color.Color::parse_css("oklab(100% 0 0)"),
+    Some(@color.Color::white()),
+  )
+  assert_eq(
+    @color.Color::parse_css("oklch(5e-1 1.5e-1 240deg / 1e0)"),
+    Some(@color.Color::from_oklch(0.5, 0.15, 240.0)),
+  )
+
+  // X11 1/2/3/4-digit rgb: and # forms
+  assert_eq(
+    @color.Color::parse_x11("rgb:f/0/8"),
+    Some(@color.Color::rgb(0xFF, 0x00, 0x88)),
+  )
+  assert_eq(
+    @color.Color::parse_x11("rgb:1a/1b/26"),
+    Some(@color.Color::rgb(0x1A, 0x1B, 0x26)),
+  )
+  assert_eq(
+    @color.Color::parse_x11("rgb:1a0/2b0/3c0"),
+    Some(@color.Color::rgb(0x1A, 0x2B, 0x3C)),
+  )
+  assert_eq(
+    @color.Color::parse_x11("rgb:1a1a/1b1b/2626"),
+    Some(@color.Color::rgb(0x1A, 0x1B, 0x26)),
+  )
+  assert_eq(
+    @color.Color::parse_x11("#1a1a1b1b2626"),
+    Some(@color.Color::rgb(0x1A, 0x1B, 0x26)),
+  )
+  assert_true(@color.Color::parse_x11("rgb:12345/0/0") is None)
+}
+
+///|
+test "CIEDE2000 Sharma 2005 Table 1 golden vectors" {
+  // Exact reference pairs from Sharma, Wu & Dalal (2005) Table 1 using NamedTuples.
+  let pairs : Array[#(
+    l1 : Double,
+    a1 : Double,
+    b1 : Double,
+    l2 : Double,
+    a2 : Double,
+    b2 : Double,
+    expected : Double,
+  )] = [
+    #(
+      l1 = 50.0,
+      a1 = 2.6772,
+      b1 = -79.7751,
+      l2 = 50.0,
+      a2 = 0.0,
+      b2 = -82.7485,
+      expected = 2.0425,
+    ),
+    #(
+      l1 = 50.0,
+      a1 = 3.1571,
+      b1 = -77.2803,
+      l2 = 50.0,
+      a2 = 0.0,
+      b2 = -82.7485,
+      expected = 2.8615,
+    ),
+    #(
+      l1 = 50.0,
+      a1 = 2.8361,
+      b1 = -74.0200,
+      l2 = 50.0,
+      a2 = 0.0,
+      b2 = -82.7485,
+      expected = 3.4412,
+    ),
+    #(
+      l1 = 50.0,
+      a1 = -1.3802,
+      b1 = -84.2814,
+      l2 = 50.0,
+      a2 = 0.0,
+      b2 = -82.7485,
+      expected = 1.0000,
+    ),
+    #(
+      l1 = 50.0,
+      a1 = -1.1848,
+      b1 = -84.8006,
+      l2 = 50.0,
+      a2 = 0.0,
+      b2 = -82.7485,
+      expected = 1.0000,
+    ),
+    #(
+      l1 = 50.0,
+      a1 = -0.9009,
+      b1 = -85.5211,
+      l2 = 50.0,
+      a2 = 0.0,
+      b2 = -82.7485,
+      expected = 1.0000,
+    ),
+    #(
+      l1 = 50.0,
+      a1 = 0.0,
+      b1 = 0.0,
+      l2 = 50.0,
+      a2 = -1.0,
+      b2 = 2.0,
+      expected = 2.3669,
+    ),
+    #(
+      l1 = 50.0,
+      a1 = -1.0,
+      b1 = 2.0,
+      l2 = 50.0,
+      a2 = 0.0,
+      b2 = 0.0,
+      expected = 2.3669,
+    ),
+    #(
+      l1 = 50.0,
+      a1 = 2.4900,
+      b1 = -0.0010,
+      l2 = 50.0,
+      a2 = -2.4900,
+      b2 = 0.0009,
+      expected = 7.1792,
+    ),
+    #(
+      l1 = 50.0,
+      a1 = 2.4900,
+      b1 = -0.0010,
+      l2 = 50.0,
+      a2 = -2.4900,
+      b2 = 0.0010,
+      expected = 7.1792,
+    ),
+    #(
+      l1 = 50.0,
+      a1 = 2.5000,
+      b1 = 0.0,
+      l2 = 50.0,
+      a2 = 0.0,
+      b2 = -2.5000,
+      expected = 4.3065,
+    ),
+    #(
+      l1 = 50.0,
+      a1 = 2.5000,
+      b1 = 0.0,
+      l2 = 73.0,
+      a2 = 25.0,
+      b2 = -18.0,
+      expected = 27.1492,
+    ),
+    #(
+      l1 = 60.2574,
+      a1 = -34.0099,
+      b1 = 36.2677,
+      l2 = 60.4626,
+      a2 = -34.1751,
+      b2 = 39.4387,
+      expected = 1.2644,
+    ),
+    #(
+      l1 = 63.0109,
+      a1 = -31.0961,
+      b1 = -5.8663,
+      l2 = 62.8187,
+      a2 = -29.7946,
+      b2 = -4.0864,
+      expected = 1.2630,
+    ),
+  ]
+  for pair in pairs {
+    let #(l1~, a1~, b1~, l2~, a2~, b2~, expected~) = pair
+    let got = @color.ciede2000(l1, a1, b1, l2, a2, b2)
+    assert_true((got - expected).abs() < 0.0002)
+  }
+}
+
+///|
+test "HWB, CIE LCH, Display P3, Rec. 2020, APCA, CSS Color 4, and LUT exactness" {
+  let c = @color.Color::from_hex_rgb(0x3B82F6U)
+
+  // HWB roundtrip
+  let (h, w, b) = c.to_hwb()
+  let hwb_back = @color.Color::from_hwb(h, w, b)
+  assert_true((hwb_back.r.to_int() - c.r.to_int()).abs() <= 1)
+  assert_true((hwb_back.g.to_int() - c.g.to_int()).abs() <= 1)
+  assert_true((hwb_back.b.to_int() - c.b.to_int()).abs() <= 1)
+  assert_eq(
+    @color.Color::from_hwb(120.0, 0.5, 0.5),
+    @color.Color::rgb(128, 128, 128),
+  )
+
+  // CIE LCH roundtrip
+  let (ll, cc, hh) = c.to_cie_lch()
+  let lch_back = @color.Color::from_cie_lch(ll, cc, hh)
+  assert_true((lch_back.r.to_int() - c.r.to_int()).abs() <= 1)
+  assert_true((lch_back.g.to_int() - c.g.to_int()).abs() <= 1)
+  assert_true((lch_back.b.to_int() - c.b.to_int()).abs() <= 1)
+
+  // Display P3 roundtrip & gamut mapping for pure P3 green
+  let (pr, pg, pb) = c.to_display_p3()
+  let p3_back = @color.Color::from_display_p3(pr, pg, pb)
+  assert_true((p3_back.r.to_int() - c.r.to_int()).abs() <= 1)
+  assert_true((p3_back.g.to_int() - c.g.to_int()).abs() <= 1)
+  assert_true((p3_back.b.to_int() - c.b.to_int()).abs() <= 1)
+  let p3_green = @color.Color::from_display_p3(0.0, 1.0, 0.0)
+  assert_true(p3_green.g > p3_green.r && p3_green.g > p3_green.b)
+
+  // Rec. 2020 roundtrip
+  let (rr, rg, rb) = c.to_rec2020()
+  let r2020_back = @color.Color::from_rec2020(rr, rg, rb)
+  assert_true((r2020_back.r.to_int() - c.r.to_int()).abs() <= 2)
+  assert_true((r2020_back.g.to_int() - c.g.to_int()).abs() <= 2)
+  assert_true((r2020_back.b.to_int() - c.b.to_int()).abs() <= 2)
+
+  // APCA polarity and magnitude checks (W3 0.0.98G-4g)
+  let lc_dark_on_light = @color.Color::black().apca_contrast(
+    @color.Color::white(),
+  )
+  let lc_light_on_dark = @color.Color::white().apca_contrast(
+    @color.Color::black(),
+  )
+  assert_true(lc_dark_on_light > 105.0 && lc_dark_on_light < 107.0)
+  assert_true(lc_light_on_dark < -106.0 && lc_light_on_dark > -109.0)
+  assert_eq(
+    @color.Color::rgb(128, 128, 128).apca_contrast(
+      @color.Color::rgb(128, 128, 128),
+    ),
+    0.0,
+  )
+
+  // CSS Color 4 hwb(), lab(), lch(), color()
+  assert_eq(
+    @color.Color::parse_css("hwb(0deg 0% 0%)"),
+    Some(@color.Color::rgb(255, 0, 0)),
+  )
+  assert_eq(
+    @color.Color::parse_css("hwb(120 50% 50% / 50%)"),
+    Some(@color.Color::rgba(128, 128, 128, 128)),
+  )
+  assert_eq(
+    @color.Color::parse_css("lab(100% 0 0)"),
+    Some(@color.Color::white()),
+  )
+  assert_eq(@color.Color::parse_css("lch(0 0 0)"), Some(@color.Color::black()))
+  assert_eq(
+    @color.Color::parse_css("color(srgb 1 0.5 0 / 0.5)"),
+    Some(@color.Color::rgba(255, 128, 0, 128)),
+  )
+  assert_eq(
+    @color.Color::parse_css("color(display-p3 1 1 1)"),
+    Some(@color.Color::white()),
+  )
+  assert_eq(
+    @color.Color::parse_css("color(rec2020 0 0 0)"),
+    Some(@color.Color::black()),
+  )
+  assert_true(@color.Color::parse_css("color(unknown 1 0 0)") is None)
+
+  // LUT exactness across all 240 xterm cube/grayscale indices (16..255)
+  for idx in 16..<256 {
+    let col = idx.to_byte() |> @color.Color::from_ansi256
+    assert_eq(col.to_ansi256(), idx.to_byte())
+  }
+}

@@ -1,0 +1,396 @@
+///|
+fn run_term_tag(
+  f : (@elab.TermCtx, @elab.TermSite) -> @elab.TermOut raise @elab.ElabFail,
+  name : String,
+  parts : Array[String],
+  splices~ : Array[String] = [],
+) -> Result[(String, @elab.Ty?), String] {
+  let ctx = @elab.TermCtx::mock(pkg_name="app")
+  let tparts : Array[@elab.TextPart] = []
+  let sp : Array[@elab.Syntax] = []
+  let mut cursor = 0
+  for i, p in parts {
+    let s = @elab.Span::new(Empty, cursor, cursor + p.length())
+    tparts.push({ site_id: 0, part_idx: i, text: p, span: s, })
+    cursor += p.length()
+    if i < splices.length() {
+      let a = splices[i]
+      let aspan = @elab.Span::new(Empty, cursor, cursor + a.length())
+      sp.push(@elab.Syntax::from_raw(a, kind=Expr, span=aspan))
+      cursor += a.length()
+    }
+  }
+  let site = @elab.TermSite::Tag(
+    macro_alias="color",
+    name~,
+    delim="$|",
+    parts=tparts,
+    splices=sp,
+    span=@elab.Span::new(Empty, 0, cursor),
+  )
+  try {
+    match f(ctx, site) {
+      Quoted(quote~, ty~, ..) =>
+        Ok((quote.render_debug().trim().to_owned(), ty))
+      Expr(id) => Ok(("<expr#\{id.index}>", None))
+      Recovered(..) => Err("recovered")
+    }
+  } catch {
+    @elab.ElabFail::Failed(d) => Err(d.message)
+    @elab.ElabFail::Postponed(_, _, _, reason) => Err("postponed: \{reason}")
+    @elab.ElabFail::PostponedType(_, _, reason) =>
+      Err("postponed type: \{reason}")
+    @elab.ElabFail::PostponedMeta(_, _, _, _, reason) =>
+      Err("postponed meta: \{reason}")
+    @elab.ElabFail::StaleHandle(msg) => Err("stale: \{msg}")
+  }
+}
+
+///|
+fn run_term_expr(
+  f : (@elab.TermCtx, @elab.TermSite) -> @elab.TermOut raise @elab.ElabFail,
+  name : String,
+  raw_body : String,
+) -> Result[(String, @elab.Ty?), String] {
+  let ctx = @elab.TermCtx::mock(pkg_name="app")
+  let span = @elab.Span::new(Empty, 0, raw_body.length())
+  let stx = @elab.Syntax::from_raw(raw_body, kind=AttrArgs, span~)
+  let site = @elab.TermSite::Expr(
+    macro_alias="color",
+    name~,
+    delim="(",
+    args=stx.split_top_level(","),
+    raw_body~,
+    span~,
+  )
+  try {
+    match f(ctx, site) {
+      Quoted(quote~, ty~, ..) =>
+        Ok((quote.render_debug().trim().to_owned(), ty))
+      Expr(id) => Ok(("<expr#\{id.index}>", None))
+      Recovered(..) => Err("recovered")
+    }
+  } catch {
+    @elab.ElabFail::Failed(d) => Err(d.message)
+    @elab.ElabFail::Postponed(_, _, _, reason) => Err("postponed: \{reason}")
+    @elab.ElabFail::PostponedType(_, _, reason) =>
+      Err("postponed type: \{reason}")
+    @elab.ElabFail::PostponedMeta(_, _, _, _, reason) =>
+      Err("postponed meta: \{reason}")
+    @elab.ElabFail::StaleHandle(msg) => Err("stale: \{msg}")
+  }
+}
+
+///|
+fn mk_color_field(name : String, ty : @elab.Ty) -> @elab.FieldView {
+  {
+    name,
+    ty,
+    mutable: false,
+    vis: Pub,
+    attrs: [],
+    doc: "",
+    span: @elab.Span::empty(),
+  }
+}
+
+///|
+fn ty_color() -> @elab.Ty {
+  @elab.Ty::Named(@elab.TypeRef::new("color", "Color"), [])
+}
+
+///|
+fn run_palette(
+  target : @elab.DeclView,
+  raw_body : String,
+) -> Result[String, String] {
+  let ctx = @elab.DeclCtx::mock(pkg_name="app")
+  let span = @elab.Span::new(Empty, 0, raw_body.length())
+  let site = @elab.DeclSite::Attr(
+    macro_alias="color",
+    name="palette",
+    target~,
+    args=@elab.Syntax::from_raw(raw_body, kind=AttrArgs, span~),
+    span~,
+  )
+  try {
+    let out = elab_palette(ctx, site)
+    match out {
+      Items(items~, ..) => Ok(items.render_debug())
+      Replace(q) => Ok(q.render_debug())
+    }
+  } catch {
+    @elab.ElabFail::Failed(d) => Err(d.message)
+    @elab.ElabFail::Postponed(_, _, _, reason) => Err("postponed: \{reason}")
+    @elab.ElabFail::PostponedType(_, _, reason) =>
+      Err("postponed type: \{reason}")
+    @elab.ElabFail::PostponedMeta(_, _, _, _, reason) =>
+      Err("postponed meta: \{reason}")
+    @elab.ElabFail::StaleHandle(msg) => Err("stale: \{msg}")
+  }
+}
+
+///|
+fn mk_palette_struct(
+  name : String,
+  fields : Array[@elab.FieldView],
+  type_params~ : Array[String] = [],
+) -> @elab.DeclView {
+  @elab.DeclView::Struct(
+    {
+      name,
+      pkg: "app",
+      vis: Pub,
+      type_params,
+      fields,
+      attrs: [],
+      doc: "",
+      span: @elab.Span::empty(),
+    },
+  )
+}
+
+///|
+test "color/plugin: CSS & X11 parser matches graft-contrib/color" {
+  let samples = [
+    "#f80",
+    "#f808",
+    "#3b82f6",
+    "#1e1e2eea",
+    "rebeccapurple",
+    "slategray",
+    "transparent",
+    "rgb(10, 20, 30)",
+    "rgba(10, 20, 30, 0.5)",
+    "rgb(100% 50% 0% / 50%)",
+    "hsl(0, 100%, 50%)",
+    "hsl(0.5turn 100% 50% / .5)",
+    "hwb(120 50% 50% / 50%)",
+    "oklab(100% 0 0)",
+    "oklch(0.7 0.15 180)",
+    "oklch(0.62 0.21 259 / 0.8)",
+    "lab(100% 0 0)",
+    "lch(0 0 0)",
+    "color(srgb 1 0.5 0 / 0.5)",
+    "color(display-p3 1 1 1)",
+    "color(display-p3 1 0 0)",
+    "color(display-p3 0 1 0)",
+    "color(rec2020 0.8 0.2 0.1)",
+    "color(rec2020 0 1 0)",
+    "hsl(1e12 50% 50%)",
+    "oklch(0.5 0.1 1e9deg)",
+  ]
+  for s in samples {
+    let expected = @color.Color::parse_css(s).unwrap()
+    let got = parse_css_or_x11(s)
+    assert_eq(got, Ok(expected))
+    let resp = run_term_tag(elab_css, "css", [s])
+    guard resp is Ok((code, _)) else { fail("expected Ok for \{s}") }
+    assert_eq(
+      code,
+      emit_color_const_quote(expected).render_debug().trim().to_owned(),
+    )
+  }
+  let x11 = @color.Color::parse_x11("rgb:ff/88/00").unwrap()
+  let x11_resp = run_term_tag(elab_css, "css", ["rgb:ff/88/00"])
+  guard x11_resp is Ok((x11_code, _)) else { fail("expected Ok") }
+  assert_eq(
+    x11_code,
+    emit_color_const_quote(x11).render_debug().trim().to_owned(),
+  )
+  let bad_x11 = run_term_tag(elab_css, "css", ["rgb:zz/00/00"])
+  guard bad_x11 is Err(err_msg) else { fail("expected Err") }
+  assert_true(err_msg.contains("malformed X11"))
+}
+
+///|
+test "color/plugin: @color.hex$| valid expansions and errors" {
+  let r1 = run_term_tag(elab_hex, "hex", ["#ff8800"])
+  guard r1 is Ok((c1, _)) else { fail("expected Ok") }
+  assert_eq(c1, "@color.Color::{ r: 255, g: 136, b: 0, a: 255 }")
+
+  let r2 = run_term_tag(elab_hex, "hex", ["#f808"])
+  guard r2 is Ok((c2, _)) else { fail("expected Ok") }
+  assert_eq(c2, "@color.Color::{ r: 255, g: 136, b: 0, a: 136 }")
+
+  let bad1 = run_term_tag(elab_hex, "hex", ["ff8800"])
+  guard bad1 is Err(e1) else { fail("expected Err") }
+  assert_true(e1.contains("must start with '#'"))
+
+  let bad2 = run_term_tag(elab_hex, "hex", ["#12345"])
+  guard bad2 is Err(e2) else { fail("expected Err") }
+  assert_true(e2.contains("expected 3, 4, 6, or 8"))
+
+  let bad3 = run_term_tag(elab_hex, "hex", ["#gg0000"])
+  guard bad3 is Err(e3) else { fail("expected Err") }
+  assert_true(e3.contains("invalid hex digit"))
+
+  let bad4 = run_term_tag(elab_hex, "hex", ["#", ""], splices=["x"])
+  guard bad4 is Err(e4) else { fail("expected Err") }
+  assert_true(e4.contains("runtime interpolation"))
+}
+
+///|
+test "color/plugin: @color.css$| valid expansions and errors" {
+  let ok1 = run_term_tag(elab_css, "css", ["oklch(0.7 0.15 180)"])
+  guard ok1 is Ok((c1, _)) else { fail("expected Ok") }
+  assert_true(c1.has_prefix("@color.Color::{"))
+
+  let ok2 = run_term_tag(elab_css, "css", ["rebeccapurple"])
+  guard ok2 is Ok((c2, _)) else { fail("expected Ok") }
+  assert_eq(c2, "@color.Color::{ r: 102, g: 51, b: 153, a: 255 }")
+
+  let bad1 = run_term_tag(elab_css, "css", ["notacolor"])
+  guard bad1 is Err(e1) else { fail("expected Err") }
+  assert_true(e1.contains("unrecognized CSS Color 4 literal"))
+
+  let bad2 = run_term_tag(elab_css, "css", ["oklch(0.7 0.15)"])
+  guard bad2 is Err(e2) else { fail("expected Err") }
+  assert_true(e2.contains("expected 3 channels"))
+
+  let bad3 = run_term_tag(elab_css, "css", ["color(cmyk 0 1 0)"])
+  guard bad3 is Err(e3) else { fail("expected Err") }
+  assert_true(e3.contains("unsupported CSS color() space"))
+
+  let bad4 = run_term_tag(elab_css, "css", ["color(cmyk 0 1 0 0)"])
+  guard bad4 is Err(e4) else { fail("expected Err") }
+  assert_true(e4.contains("expected `<space> c1 c2 c3`"))
+}
+
+///|
+test "color/plugin: #@color.palette generates typed palette and enforces compile-time WCAG checks" {
+  let fields = [
+    mk_color_field("bg", ty_color()),
+    mk_color_field("fg", ty_color()),
+    mk_color_field("accent", ty_color()),
+  ]
+  let ok = run_palette(
+    mk_palette_struct("NightTheme", fields),
+    "bg = \"#1a1b26\", fg = \"#c0caf5\", accent = \"oklch(0.72 0.16 255)\", min_contrast = 4.5, check = \"fg:bg>=7.0, accent:bg\"",
+  )
+  guard ok is Ok(code) else { fail("expected Ok") }
+  assert_true(code.contains("pub fn NightTheme::palette() -> NightTheme"))
+  assert_true(
+    code.contains("pub fn NightTheme::bg() -> @color.Color"),
+  )
+  assert_true(
+    code.contains("pub fn NightTheme::fg() -> @color.Color"),
+  )
+  assert_true(
+    code.contains("pub fn NightTheme::accent() -> @color.Color"),
+  )
+  assert_true(code.contains("pub fn NightTheme::swatches()"))
+  assert_true(code.contains("pub fn NightTheme::min_contrast()"))
+
+  let low_contrast = run_palette(
+    mk_palette_struct("BadTheme", fields),
+    "bg = \"#1a1b26\", fg = \"#2a2b36\", accent = \"#c0caf5\", min_contrast = 4.5, check = \"fg:bg\"",
+  )
+  guard low_contrast is Err(lc_err) else { fail("expected Err") }
+  assert_true(lc_err.contains("WCAG contrast check 'fg:bg' failed"))
+  assert_true(lc_err.contains("< required 4.50:1"))
+
+  let missing = run_palette(
+    mk_palette_struct("MissingTheme", fields),
+    "bg = \"#1a1b26\", fg = \"#c0caf5\"",
+  )
+  guard missing is Err(miss_err) else { fail("expected Err") }
+  assert_true(
+    miss_err.contains("missing color specification for field 'accent'"),
+  )
+
+  let extra = run_palette(
+    mk_palette_struct("ExtraTheme", fields),
+    "bg = \"#1a1b26\", fg = \"#c0caf5\", accent = \"#7aa2f7\", bogus = \"#ffffff\"",
+  )
+  guard extra is Err(ext_err) else { fail("expected Err") }
+  assert_true(ext_err.contains("unknown swatch key 'bogus'"))
+
+  let bad_alpha = run_palette(
+    mk_palette_struct("GhostTheme", fields),
+    "bg = \"#000000\", fg = \"#ffffff20\", accent = \"#c0caf5\", min_contrast = 4.5, check = \"fg:bg\"",
+  )
+  guard bad_alpha is Err(ba_err) else { fail("expected Err") }
+  assert_true(ba_err.contains("WCAG contrast check 'fg:bg' failed"))
+
+  let bad_field_ty = run_palette(
+    mk_palette_struct(
+      "BadFieldTy",
+      [mk_color_field("bg", ty_color()), mk_color_field("count", Prim(Int))],
+    ),
+    "bg = \"#000000\", count = \"#ffffff\"",
+  )
+  guard bad_field_ty is Err(bf_err) else { fail("expected Err") }
+  assert_true(bf_err.contains("expected `Color` or `@color.Color`"))
+
+  let bad_generic = run_palette(
+    mk_palette_struct(
+      "GenericTheme",
+      [mk_color_field("bg", ty_color())],
+      type_params=["T"],
+    ),
+    "bg = \"#000000\"",
+  )
+  guard bad_generic is Err(bg_err) else { fail("expected Err") }
+  assert_true(bg_err.contains("does not support generic structs"))
+
+  let bad_enum = run_palette(
+    @elab.DeclView::Enum(
+      {
+        name: "BadEnum",
+        pkg: "app",
+        vis: Pub,
+        is_error: false,
+        type_params: [],
+        variants: [],
+        attrs: [],
+        doc: "",
+        span: @elab.Span::empty(),
+      },
+    ),
+    "bg = \"#000000\"",
+  )
+  guard bad_enum is Err(be_err) else { fail("expected Err") }
+  assert_true(be_err.contains("only be attached to a struct"))
+}
+
+///|
+test "color/plugin: @color.hex!, @color.rgb!, @color.css!, and @color.srgb! term_elab macros" {
+  let h1 = run_term_expr(elab_hex, "hex", "\"#ff6600\"")
+  guard h1 is Ok((hc1, _)) else { fail("expected Ok") }
+  assert_eq(hc1, "@color.Color::{ r: 255, g: 102, b: 0, a: 255 }")
+
+  let h_bad = run_term_expr(elab_hex, "hex", "\"#zz0000\"")
+  guard h_bad is Err(hb_err) else { fail("expected Err") }
+  assert_true(hb_err.contains("invalid hex digit"))
+
+  let r1 = run_term_expr(elab_rgb, "rgb", "255, 102, 0")
+  guard r1 is Ok((rc1, _)) else { fail("expected Ok") }
+  assert_eq(rc1, "@color.Color::{ r: 255, g: 102, b: 0, a: 255 }")
+
+  let r2 = run_term_expr(elab_rgb, "rgb", "30, 30, 46, 234")
+  guard r2 is Ok((rc2, _)) else { fail("expected Ok") }
+  assert_eq(rc2, "@color.Color::{ r: 30, g: 30, b: 46, a: 234 }")
+
+  let r_oob = run_term_expr(elab_rgb, "rgb", "256, 0, 0")
+  guard r_oob is Err(ro_err) else { fail("expected Err") }
+  assert_true(ro_err.contains("invalid red channel"))
+
+  let c1 = run_term_expr(elab_css, "css", "\"rebeccapurple\"")
+  guard c1 is Ok((cc1, _)) else { fail("expected Ok") }
+  assert_eq(
+    cc1,
+    "@color.Color::{ r: 102, g: 51, b: 153, a: 255 }",
+  )
+
+  let s1 = run_term_expr(elab_srgb, "srgb", "\"#ff6600\"")
+  guard s1 is Ok((sc1, sty1)) else { fail("expected Ok") }
+  assert_eq(sc1, "@space.srgb(1.0, 0.4, 0.0)")
+  assert_true(sty1 is Some(Named({ name: "TypedColor", .. }, _)))
+
+  let s2 = run_term_expr(elab_srgb, "srgb", "\"#ff660080\"")
+  guard s2 is Ok((sc2, _)) else { fail("expected Ok") }
+  assert_true(
+    sc2.has_prefix("@space.srgb(1.0, 0.4, 0.0, a="),
+  )
+}

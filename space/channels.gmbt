@@ -1,0 +1,231 @@
+///|
+/// Projects a `TypedColor[S, A]` into its space-specific `NamedTuple` channel row
+/// (`#(r~, g~, b~, a~)`, `#(l~, c~, h~, a~)`, `#(h~, s~, l~, a~)`, `#(l~, a_ch~, b_ch~, a~)`, or `#(x~, y~, z~, a~)`).
+#graft.monomorph
+pub fn[S, A] to_row(c : @model.TypedColor[S, A]) -> ChannelRow[S] {
+  #inline match S {
+    @model.Srgb => #(r = c.c0, g = c.c1, b = c.c2, a = c.a)
+    @model.LinearRgb => #(r = c.c0, g = c.c1, b = c.c2, a = c.a)
+    @model.Oklab => #(l = c.c0, a_ch = c.c1, b_ch = c.c2, a = c.a)
+    @model.Oklch => #(l = c.c0, c = c.c1, h = c.c2, a = c.a)
+    @model.Hsl => #(h = c.c0, s = c.c1, l = c.c2, a = c.a)
+    @model.Lab => #(l = c.c0, a_ch = c.c1, b_ch = c.c2, a = c.a)
+    @model.DisplayP3 => #(r = c.c0, g = c.c1, b = c.c2, a = c.a)
+    @model.Xyz => #(x = c.c0, y = c.c1, z = c.c2, a = c.a)
+    _ => @graft.compile_error!("color/space::to_row: unsupported color space")
+  }
+}
+
+///|
+/// Reconstructs a `TypedColor[S, Straight]` from its space-specific `ChannelRow[S]`.
+#graft.monomorph
+pub fn[S] from_row(
+  row : ChannelRow[S],
+) -> @model.TypedColor[S, @model.Straight] {
+  #inline match S {
+    @model.Oklch =>
+      @model.TypedColor::from_channels(
+        row.l,
+        if row.c > 0.0 { row.c } else { 0.0 },
+        @model.norm_hue(row.h),
+        clamp01(row.a),
+      )
+    @model.Hsl =>
+      @model.TypedColor::from_channels(
+        @model.norm_hue(row.h),
+        clamp01(row.s),
+        clamp01(row.l),
+        clamp01(row.a),
+      )
+    @model.Srgb =>
+      @model.TypedColor::from_channels(row.r, row.g, row.b, clamp01(row.a))
+    @model.LinearRgb =>
+      @model.TypedColor::from_channels(row.r, row.g, row.b, clamp01(row.a))
+    @model.Oklab =>
+      @model.TypedColor::from_channels(
+        row.l,
+        row.a_ch,
+        row.b_ch,
+        clamp01(row.a),
+      )
+    @model.Lab =>
+      @model.TypedColor::from_channels(
+        row.l,
+        row.a_ch,
+        row.b_ch,
+        clamp01(row.a),
+      )
+    @model.DisplayP3 =>
+      @model.TypedColor::from_channels(row.r, row.g, row.b, clamp01(row.a))
+    @model.Xyz =>
+      @model.TypedColor::from_channels(row.x, row.y, row.z, clamp01(row.a))
+    _ => @graft.compile_error!("color/space::from_row: unsupported color space")
+  }
+}
+
+///|
+/// Returns the compile-time channel field labels of color space `S`.
+#graft.monomorph
+pub fn[S] channel_names() -> Array[String] {
+  @tuple.field_names[ChannelRow[S]]()
+}
+
+///|
+/// Applies a scalar transform `f` to every channel in any `NamedTuple` row `R`
+/// whose fields satisfy `All[R, @model.ChannelValue]` with zero allocation and zero dicts.
+#graft.monomorph
+pub fn[R : NamedTuple] map_channels(
+  row : R,
+  f : (Double) -> Double,
+) -> R where All[R, @model.ChannelValue] {
+  #inline match R {
+    #() => #()
+    #(K : V, ..Rest) => {
+      let (v, rest) = @tuple.split_head(row)
+      let mapped : V = @model.ChannelValue::from_channel_f64(
+        f(@model.ChannelValue::to_channel_f64(v)),
+      )
+      @tuple.cons_named[K](mapped, map_channels[Rest](rest, f))
+    }
+  }
+}
+
+///|
+/// Clamps every channel of any `NamedTuple` row `R` (`All[R, @model.ChannelValue]`)
+/// into `[lo, hi]`.
+#graft.monomorph
+pub fn[R : NamedTuple] clamp_row(
+  row : R,
+  lo : Double,
+  hi : Double,
+) -> R where All[R, @model.ChannelValue] {
+  map_channels[R](
+    row,
+    fn(x) {
+      if !(x > lo) {
+        lo
+      } else if x >= hi { hi } else { x }
+    },
+  )
+}
+
+///|
+#graft.monomorph
+fn[R : NamedTuple] lerp_row_unit(
+  a : R,
+  b : R,
+  u : Double,
+) -> R where All[R, @model.ChannelValue] {
+  #inline match R {
+    #() => #()
+    #(K : V, ..Rest) => {
+      let (va, ra) = @tuple.split_head(a)
+      let (vb, rb) = @tuple.split_head(b)
+      let x0 = @model.ChannelValue::to_channel_f64(va)
+      let x1 = @model.ChannelValue::to_channel_f64(vb)
+      let out : V = @model.ChannelValue::from_channel_f64(x0 + (x1 - x0) * u)
+      @tuple.cons_named[K](out, lerp_row_unit[Rest](ra, rb, u))
+    }
+  }
+}
+
+///|
+/// Linearly interpolates every channel of two matching `NamedTuple` rows `R`.
+#graft.monomorph
+pub fn[R : NamedTuple] lerp_row(
+  a : R,
+  b : R,
+  t : Double,
+) -> R where All[R, @model.ChannelValue] {
+  let u = clamp01(t)
+  lerp_row_unit[R](a, b, u)
+}
+
+///|
+/// Drops the `a` (alpha) channel from any color row containing label `a`.
+#graft.monomorph
+pub fn[R : NamedTuple] drop_alpha(row : R) -> @tuple.Drop[R, "a"] {
+  @tuple.drop[R, "a"](row)
+}
+
+///|
+#graft.monomorph
+fn[R : NamedTuple] collect_row_contrasts(
+  row : R,
+  bg : @color.Color,
+  out : Array[(String, Double)],
+) -> Unit where All[R, @model.SwatchColor] {
+  #inline match R {
+    #() => ()
+    #(K : V, ..Rest) => {
+      let (v, rest) = @tuple.split_head(row)
+      let c = @model.SwatchColor::swatch_srgb8(v)
+      out.push((@tuple.label_name[K](), c.contrast_ratio(bg)))
+      collect_row_contrasts[Rest](rest, bg, out)
+    }
+  }
+}
+
+///|
+#graft.monomorph
+fn[R : NamedTuple] map_swatch_row(
+  row : R,
+  f : (@color.Color) -> @color.Color,
+) -> R where All[R, @model.SwatchColor] {
+  #inline match R {
+    #() => #()
+    #(K : V, ..Rest) => {
+      let (v, rest) = @tuple.split_head(row)
+      let mapped : V = @model.SwatchColor::from_swatch_srgb8(
+        f(@model.SwatchColor::swatch_srgb8(v)),
+      )
+      @tuple.cons_named[K](mapped, map_swatch_row[Rest](rest, f))
+    }
+  }
+}
+
+///|
+/// Computes `(field_name, wcag_contrast_ratio)` against `bg` for every color
+/// field of any accessible `pub(all) struct` theme (`FromStruct[T]` + `All`).
+#graft.monomorph
+pub fn[T] theme_contrast_report(theme : T, bg : @color.Color) -> Array[(
+  String,
+  Double,
+)] where All[FromStruct[T], @model.SwatchColor] {
+  #inline match FromStruct[T] {
+    R : NamedTuple => {
+      let out : Array[(String, Double)] = []
+      collect_row_contrasts[R](@tuple.from_struct(theme), bg, out)
+      out
+    }
+    _ =>
+      @graft.compile_error!(
+        "color/space::theme_contrast_report requires an accessible record struct",
+      )
+  }
+}
+
+///|
+/// Transforms every swatch field of any accessible `pub(all) struct` theme
+/// through `f` without macros or manual boilerplate.
+#graft.monomorph
+pub fn[T] map_theme_struct(
+  theme : T,
+  f : (@color.Color) -> @color.Color,
+) -> T where All[FromStruct[T], @model.SwatchColor] {
+  #inline match FromStruct[T] {
+    R : NamedTuple =>
+      @tuple.to_struct[T](map_swatch_row[R](@tuple.from_struct(theme), f))
+    _ =>
+      @graft.compile_error!(
+        "color/space::map_theme_struct requires an accessible record struct",
+      )
+  }
+}
+
+///|
+/// Returns the swatch field names of any accessible `pub(all) struct` theme.
+#graft.monomorph
+pub fn[T] theme_swatch_names() -> Array[String] {
+  @tuple.struct_field_names[T]()
+}
